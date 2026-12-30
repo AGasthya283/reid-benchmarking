@@ -1,4 +1,4 @@
-"""reid-benchmarking pipeline: GMC -> embeddings -> tracking -> TrackEval -> report.
+"""reid-benchmarking pipeline: GMC -> embeddings -> tracking -> evaluation -> report.
 
 Detections must exist first (scripts/run_detection.py). Every stage is cached, so re-running only
 does missing work.
@@ -129,7 +129,8 @@ def stage_eval(cfg, seqs):
     gt_dir = rd / "gt"
     seqmap = write_eval_gt(seqs, gt_dir)
     names = sorted(p.name for p in (rd / "trackers").iterdir() if (p / "timing.json").exists())
-    res = evaluate(gt_dir, seqmap, rd / "trackers", names, threads=cfg.get("threads", 4))
+    res = evaluate(gt_dir, seqmap, rd / "trackers", names, threads=cfg.get("threads", 4),
+                   benchmark=cfg["dataset"].get("benchmark", "MOT17"))
     (rd / "metrics.json").write_text(json.dumps(res, indent=1))
     print(f"[eval] {len(names)} runs -> {rd / 'metrics.json'}")
 
