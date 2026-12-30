@@ -91,8 +91,17 @@ etc. re-runs a subset.
 
 ```bash
 python scripts/make_videos.py --raw          # simulated test videos: MOT17 sequences as H.264 camera feeds
-streamlit run app/streamlit_app.py           # http://localhost:8501
+streamlit run app/streamlit_app.py           # open the URL that Streamlit prints
 ```
+
+The address and port defaults live in `.streamlit/config.toml`. The app only accepts connections from
+the same machine by default, because it has no login and accepts file uploads. Override the defaults
+with environment variables instead of editing the file:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `STREAMLIT_SERVER_ADDRESS` | `localhost` | address to listen on; use `0.0.0.0` only in a container or behind an authenticated proxy |
+| `STREAMLIT_SERVER_PORT` | `8501` | port to listen on |
 
 | Page | What it does |
 |---|---|

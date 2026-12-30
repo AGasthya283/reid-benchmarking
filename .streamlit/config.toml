@@ -1,4 +1,8 @@
+# Local defaults. Override per environment with STREAMLIT_SERVER_ADDRESS / STREAMLIT_SERVER_PORT.
 [server]
+# Loopback only: the app has no login and accepts file uploads, so don't expose it by default.
+address = "localhost"
+port = 8501
 headless = true
 maxUploadSize = 1024
 
