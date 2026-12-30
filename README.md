@@ -69,7 +69,7 @@ not reachable from the machine the benchmark was built on. Caveats:
   tuned with, so absolute HOTA/MOTA are well below paper numbers (lower DetA). The ReID comparison is
   still apples-to-apples because every run sees identical detections.
 
-To use full MOT17 (or MOT20 / DanceTrack): put it in MOT layout under `data/` and change
+To use full MOT17: put it in MOT layout under `data/` and change
 `dataset.split_dir` in the config.
 
 ## Quick start
@@ -193,6 +193,35 @@ take pre-computed inputs; association logic and hyper-parameters are the publish
   `reidbench/reid/backends.py` that builds `self.model` (normalised NCHW -> (N, D)).
 * **Tracker**: add a runner in `reidbench/runners.py` (`step(std_dets, std_embs, loose_dets, loose_embs, warp)`
   -> list of `(id, x, y, w, h, score)`) and its hyper-parameters under `trackers`.
+
+## References
+
+Full BibTeX entries, with the licence or terms of each item, are in [`references.bib`](references.bib).
+The keys below point to them.
+
+| Used for | Keys |
+|---|---|
+| Trackers | `maggiolino2023deepocsort`, `shim2025tracktrack`, `hashempoor2025fasttracker` |
+| Methods the trackers build on | `aharon2022botsort` (camera motion, ReID fusion), `zhang2021bytetrack` (output filter) |
+| Evaluation | `luiten2021hota`, `luiten2020trackeval` |
+| ReID models | `zhou2019osnet`, `zhou2019torchreid`, `he2023fastreid` |
+| Detectors | `jocher2026yolo26`; `ge2021yolox` (mentioned for comparison only) |
+| Checkpoints | `ckpt_osnet_msmt17`, `ckpt_fastreid_sbs_msmt17`, `ckpt_yolo26` |
+
+### Dataset credits
+
+The datasets are not included in this repository, and this project uses them for non-commercial
+research and education only.
+
+| Dataset | Used for | Key | Terms |
+|---|---|---|---|
+| MOT17 | benchmark sequences and ground truth | `milan2016mot16`; `brostrom2023boxmot` (MOT17-50 archive) | CC BY-NC-SA 3.0, non-commercial |
+| MSMT17 | training data of the OSNet and FastReID weights | `wei2018msmt17` | scientific research only, no commercial use, no redistribution |
+| COCO | training data of the YOLO26 detectors | `lin2014coco` | annotations CC BY 4.0; images follow the Flickr terms of use |
+| ImageNet | training data of the YOLO26n-cls stand-in | `russakovsky2015imagenet` | not confirmed from the official site; used here for non-commercial research and education only |
+
+The screenshots and demo video in `docs/` contain MOT17 frames with tracking overlays added. They are
+shared under the same CC BY-NC-SA 3.0 licence as MOT17, not under the licence of the code.
 
 ## Licences
 
