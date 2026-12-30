@@ -3,6 +3,7 @@
     .venv/bin/python -m unittest discover -s tests
 """
 import contextlib
+import csv
 import io
 import json
 import shutil
@@ -73,8 +74,8 @@ class Reporting(unittest.TestCase):
         for m, cell in ((full, "100.00"), (old, "-")):
             with self.subTest(cell=cell), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                (root / "cache/dets/det").mkdir(parents=True)
-                np.savez(root / "cache/dets/det/s.npz", model_time_s=1.0)
+                (root / "cache/D/dets/det").mkdir(parents=True)
+                np.savez(root / "cache/D/dets/det/s.npz", model_time_s=1.0)
                 run = root / "run"
                 (run / "trackers/deepocsort__none").mkdir(parents=True)
                 (run / "trackers/deepocsort__none/timing.json").write_text('{"s": {"frames": 1, "tracker_s": 0.1}}')
@@ -87,6 +88,109 @@ class Reporting(unittest.TestCase):
                 self.assertEqual(row[header.index("MOTP")], cell)
                 self.assertEqual(row[header.index("IDR")], cell)
                 self.assertIn("MOTP", (run / "results.csv").read_text().splitlines()[0])
+
+
+class GpuReporting(unittest.TestCase):
+    """Two ReID models: "a" has timings, "b" has tracker results but no timings at all."""
+
+    GPU = {"name": "Card", "samples": 2, "util_mean": 55.4, "util_max": 90, "vram_peak_mb": 812, "vram_start_mb": 10,
+           "vram_total_mb": 4096, "power_mean_w": None, "temp_max_c": 60}
+
+    def report(self, emb_extra=None, speed=None, timing=None):
+        from reidbench.report import write_report
+
+        m = score([gt_row(1, 1, 0)], [trk_row(1, 1, 0)], 1)
+        cfg = {"dataset": {"name": "D"}, "detector": {"name": "det"}, "reid_models": {"a": {}, "b": {}},
+               "trackers": {"deepocsort": {}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cache/D/dets/det").mkdir(parents=True)
+            np.savez(root / "cache/D/dets/det/s.npz", model_time_s=1.0)
+            (root / "cache/D/emb/det/a").mkdir(parents=True)
+            stats = {"crops": 4, "model_time_s": 0.02, "dim": 8, **(emb_extra or {})}
+            (root / "cache/D/emb/det/a/s.json").write_text(json.dumps(stats))
+            run = root / "run"
+            tags = [f"deepocsort__{r}" for r in ("a", "b", "none")]
+            for tag in tags:
+                (run / "trackers" / tag).mkdir(parents=True)
+                (run / "trackers" / tag / "timing.json").write_text(
+                    json.dumps(timing or {"s": {"frames": 1, "tracker_s": 0.1}}))
+            (run / "metrics.json").write_text(json.dumps({t: {"s": m, COMBINED: m} for t in tags}))
+            if speed:
+                (run / "speed.json").write_text(json.dumps(speed))
+            with contextlib.redirect_stdout(io.StringIO()):
+                write_report(cfg, run, [_Seq()], root)
+            with open(run / "results.csv") as f:
+                rows = {r["reid"]: r for r in csv.DictReader(f)}
+            return (run / "RESULTS.md").read_text(), rows
+
+    @staticmethod
+    def table(text, header):
+        """{first cell that names a ReID model: {column: cell}} of the table whose header starts with `header`."""
+        lines = text.splitlines()
+        at = next(i for i, x in enumerate(lines) if x.startswith(header))
+        cols = [c.strip() for c in lines[at].strip("|").split("|")]
+        out = {}
+        for line in lines[at + 2:]:
+            if not line.startswith("|"):
+                break
+            row = dict(zip(cols, (c.strip() for c in line.strip("|").split("|"))))
+            out[row["ReID model"].strip("`")] = row
+        return out
+
+    def check_missing_model(self, text, rows):
+        main = self.table(text, "| Tracker | ReID model")
+        self.assertEqual((main["b"]["ReID ms/crop"], main["b"]["e2e FPS"]), ("-", "-"))
+        self.assertEqual((rows["b"]["reid_ms_per_crop"], rows["b"]["e2e_fps"]), ("", ""))
+        self.assertEqual(rows["none"]["reid_ms_per_crop"], "0.0")
+        self.assertNotEqual(main["none"]["e2e FPS"], "-")
+
+    def test_without_speed_json(self):
+        cases = (({"device": "cuda", "gpu": self.GPU}, "ReID on cuda (Card)", ("55", "812")),
+                 ({"device": "cpu", "gpu": None}, "ReID on cpu.", ("-", "-")),
+                 (None, "ReID on cpu.", ("-", "-")))  # written before the device was stored
+        for extra, hardware, cells in cases:
+            with self.subTest(extra=extra):
+                text, rows = self.report(extra)
+                self.check_missing_model(text, rows)
+                self.assertIn(hardware, text)
+                self.assertNotIn("no GPU", text)
+                gpu = self.table(text, "| ReID model | GPU util")
+                self.assertEqual((gpu["a"]["GPU util mean %"], gpu["a"]["peak VRAM MB"]), cells)
+                self.assertEqual(gpu["b"]["peak VRAM MB"], "-")
+                self.assertEqual(rows["a"]["reid_ms_per_crop"], "5.0")
+
+    def test_with_speed_json(self):
+        a = {"ms_per_crop_bs1": 3.0, "ms_per_crop_bs8": 2.0, "ms_per_crop_bs32": None, "crops_per_frame": 4.0,
+             "ms_per_frame_real": 100.0}
+        old = {"frames": 1, "sequence": "s", "threads": 4, "detector_s_per_frame": 0.8, "reid": {"a": a}}
+        new = {**old, "device": "cuda", "gpu_name": "Card", "reid": {"a": {**a, "device": "cpu", "gpu": self.GPU}}}
+        for speed, device, cells in ((old, "cpu", ("-", "-")), (new, "cuda", ("55", "812"))):
+            with self.subTest(device=device):
+                text, rows = self.report(speed=speed)
+                self.check_missing_model(text, rows)
+                self.assertIn(f"speed measured on {device}", text)
+                self.assertNotIn("CPU-bound", text)
+                table = self.table(text, "| ReID model | ms/crop bs1")
+                self.assertEqual((table["a"]["GPU util mean %"], table["a"]["peak VRAM MB"]), cells)
+                self.assertEqual(table["a"]["ms/crop bs32"], "-")
+                self.assertEqual(table["b"]["ms/crop bs1"], "-")
+                self.assertEqual(rows["a"]["e2e_fps"], "1.0")  # 1 / (0.8 detector + 0.1 ReID + 0.1 tracker)
+                self.assertEqual("Run on the CPU instead: `a`" in text, device == "cuda")
+
+    def test_speed_of_a_replaced_checkpoint_is_not_used(self):
+        a = {"ms_per_crop_bs1": 3.0, "ms_per_crop_bs8": 2.0, "ms_per_crop_bs32": 1.0, "crops_per_frame": 4.0,
+             "ms_per_frame_real": 100.0, "fingerprint": "old"}
+        speed = {"frames": 1, "sequence": "s", "threads": 4, "detector_s_per_frame": 0.8, "reid": {"a": a}}
+        for current, cell in (("old", "1.0"), ("new", "")):
+            with self.subTest(current):
+                rows = self.report({"fingerprint": current}, speed)[1]
+                self.assertEqual((rows["a"]["reid_ms_per_crop"], rows["a"]["e2e_fps"]), (cell, cell))
+
+    def test_speed_only_counts_the_scored_sequences(self):
+        timing = {"s": {"frames": 1, "tracker_s": 0.1}, "other": {"frames": 99, "tracker_s": 50}}
+        self.assertEqual(self.report(timing=timing)[1]["none"]["assoc_fps"], "10.0")
+        self.assertEqual(self.report(timing={"other": timing["other"]})[1]["none"]["assoc_fps"], "")
 
 
 class _Seq:
