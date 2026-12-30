@@ -1,8 +1,9 @@
 # reid-benchmarking
 
-Benchmark of **person re-identification (ReID) models inside multi-object trackers** on MOT17.
-The repository root is the benchmark (expected checkout location: `~/RnD/reid-benchmarking`);
-all paths are relative to it.
+A ready-made benchmark for **person re-identification (ReID) checkpoints inside multi-object
+trackers**. Register a checkpoint with one command and it is run through every tracker and scored with
+MOTA, MOTP, HOTA, IDF1, IDP, IDR and ID switches ([how to](#benchmark-your-own-reid-checkpoint)).
+The published results are on MOT17. All paths are relative to the repository root.
 
 The grid currently benchmarked is **3 trackers x 3 ReID models (+ a no-ReID baseline)**:
 
@@ -99,24 +100,44 @@ not reachable from the machine the benchmark was built on. Caveats:
   tuned with, so absolute HOTA/MOTA are well below paper numbers (lower DetA). The ReID comparison is
   still apples-to-apples because every run sees identical detections.
 
-To use full MOT17: put it in MOT layout under `data/` and change
+To use full MOT17: put it in MOT layout under `data/` and change `dataset.name` and
 `dataset.split_dir` in the config. For MOT15, MOT16 or MOT20 also set `dataset.benchmark`, which
 selects the evaluation rules.
 
 ## Quick start
 
 ```bash
-git clone <this repo> ~/RnD/reid-benchmarking && cd ~/RnD/reid-benchmarking
-pip install -r requirements.txt
+git clone <this repo> reid-benchmarking && cd reid-benchmarking
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt       # NVIDIA GPU: read "GPU" below first
 bash scripts/setup.sh                 # pinned third-party ReID code, weights, MOT17-50 (sha256-checked)
-python scripts/run_detection.py       # stage 1, cached in cache/dets/      (~30 min on 4 CPU cores)
+python scripts/run_detection.py       # stage 1, cached in cache/           (~30 min on 4 CPU cores)
 python scripts/run_benchmark.py       # GMC -> embeddings -> tracking -> evaluation -> RESULTS.md
 python scripts/benchmark_speed.py     # isolated speed numbers -> speed.json (then re-run --stages report)
 python scripts/sanity_reid.py         # GT-crop sanity check of every ReID model (rank-1 across 15 frames)
 ```
 
 Every stage is cached; `run_benchmark.py --stages track eval report --trackers deepocsort --reid none`
-etc. re-runs a subset.
+etc. re-runs a subset. Embeddings and tracks are made again when the checkpoint, its preprocessing, the
+detections or the tracker parameters change. Change `detector.name` when you change the detector settings.
+
+A results table only holds runs made from the same detections, parameters and rules; others are left out
+with a message. The published results do not record their inputs, so your first run replaces them in your
+working copy. Runs with `--seqs` go to a results folder of their own.
+
+### GPU
+
+Detection and ReID use an NVIDIA GPU when there is one (`device: auto` in the config, or `--device cpu`
+/ `--device cuda` on the command line). Tracking itself runs on the CPU. GPU load, video memory, power
+and temperature are recorded for each model with `nvidia-smi` and shown in the report and the app. The
+numbers cover the whole GPU, so close other GPU programs before measuring.
+
+Recent PyTorch builds no longer support older cards such as the GTX 10 series. For those, install the
+CUDA 12.6 build before the other requirements:
+
+```bash
+pip install torch torchvision --index-url <PyTorch wheel index>/cu126
+```
 
 ## Testing platform (Streamlit)
 
@@ -157,11 +178,15 @@ Annotated result videos for the benchmark runs can also be rendered offline:
 
 ```
 configs/benchmark.yaml        dataset, detector, ReID models, tracker hyper-parameters
+configs/checkpoints/          one file per checkpoint registered with add_checkpoint.py
 reidbench/
+  config.py                   loads the config and the registered checkpoints
+  cache.py                    where cached data is stored and whether it is still valid
+  gpu.py                      device selection, GPU usage tracking
   data.py                     MOT sequence loading, evaluation GT folder
   detect.py                   stage 1 (detections, two NMS sets)
   gmc.py                      sparse-optical-flow camera-motion compensation
-  reid/backends.py            ReID backends: onnx | torchreid | fastreid (+ ONNX export & parity check)
+  reid/backends.py            ReID backends: onnx | torchscript | torchreid | fastreid | custom (+ ONNX export & parity check)
   runners.py                  feeds cached inputs to each tracker, uniform output filter
   metrics/                    MOTA, MOTP, IDSW, IDP, IDR, IDF1, HOTA
   evaluate.py / report.py     scoring of tracker outputs, RESULTS.md / CSV generation
@@ -171,7 +196,7 @@ reidbench/
   third_party/trackeval/      vendored TrackEval      (MIT), cross-check only
   online.py / viz.py          frame-by-frame tracking (live/replay) and drawing / H.264 video rendering
 app/streamlit_app.py          testing platform
-scripts/                      setup, detection, pipeline, speed, sanity, videos, yolo26n-reid export
+scripts/                      setup, checkpoint registration, detection, pipeline, speed, sanity, videos, yolo26n-reid export
 results/<dataset>__<detector>/  committed metrics + timings
 ```
 
@@ -186,7 +211,7 @@ git-ignored and recreated by `scripts/setup.sh` and the pipeline.
 | `osnet_x1_0_msmt17` | [KaiyangZhou/deep-person-reid](https://github.com/KaiyangZhou/deep-person-reid) @ f8cd150 | `osnet_x1_0_msmt17.pth` (torchreid model zoo) | 256x128 | official link is Google Drive; setup uses a byte-identical GitHub copy (sha256 checked; found identical in two independent repos; 1041-class MSMT17 head) |
 | `fastreid_sbs_r50ibn_msmt17` | [JDAI-CV/fast-reid](https://github.com/JDAI-CV/fast-reid) @ c9bc3ce | `msmt_sbs_R50-ibn.pth` (fast-reid v0.1.1 model zoo) | 384x128 | the zoo checkpoint uses the pre-refactor key `heads.bnneck.*`; fast-reid's own `Checkpointer` **silently skips it** (leaving a random BNNeck and cosine similarities of ~0.98 between everyone). We remap to `heads.bottleneck.0.*` and load strictly |
 
-All PyTorch models are exported to ONNX once and run with onnxruntime (`runtime: onnx`); the export
+These PyTorch models are exported to ONNX once and run with onnxruntime (`runtime: onnx`); the export
 is checked against PyTorch (cosine >= 0.9999) every time it is loaded. Set `runtime: torch` to run
 PyTorch directly. `scripts/sanity_reid.py` gives identical results for both runtimes.
 
@@ -218,13 +243,40 @@ take pre-computed inputs; association logic and hyper-parameters are the publish
   an EMA (alpha 0.9). The `none` row is the unmodified FastTracker association. Scene-specific
   ROI/cone constraints (designed for its traffic benchmark) are disabled for MOT17.
 
-## Adding a ReID model or tracker
+## Benchmark your own ReID checkpoint
 
-* **ReID**: add an entry under `reid_models` in the config. Any ONNX model works with
-  `backend: onnx`; for a new PyTorch library add a small `Embedder` subclass in
-  `reidbench/reid/backends.py` that builds `self.model` (normalised NCHW -> (N, D)).
-* **Tracker**: add a runner in `reidbench/runners.py` (`step(std_dets, std_embs, loose_dets, loose_embs, warp)`
-  -> list of `(id, x, y, w, h, score)`) and its hyper-parameters under `trackers`.
+```bash
+python scripts/add_checkpoint.py --name my_model --weights weights/my_model.onnx
+python scripts/run_benchmark.py --reid my_model none     # every tracker, compared with no ReID
+```
+
+`add_checkpoint.py` loads the model, checks that its features are usable, prints its size and speed, and
+writes `configs/checkpoints/my_model.yaml`. From then on every script and app page knows the model.
+Detections and camera motion are reused, so only the new model has to run.
+
+| Checkpoint | Extra options |
+|---|---|
+| ONNX (`.onnx`) | none |
+| TorchScript archive | none |
+| deep-person-reid weights | `--backend torchreid --arch osnet_x1_0` |
+| fast-reid weights | `--backend fastreid --fastreid-config configs/MSMT17/sbs_R50-ibn.yml` |
+| any other PyTorch model | `--factory my_package.my_module:build`, a function that takes the weights path and returns the model |
+
+* **Preprocessing must match the training of the model**, and a file does not say what that was. The
+  default is RGB, 256x128 (or the size fixed in the ONNX file) with ImageNet mean and std. Change it with
+  `--input-size`, `--mean`, `--std`, `--no-normalize` and `--bgr`. Wrong values give poor scores, not errors.
+* **Only load checkpoints you trust.** TorchScript files and factories can run code.
+* A new weights file under the same name is noticed automatically. After changing the code of a factory,
+  run `run_benchmark.py --force`.
+* Registered checkpoints are local: `configs/checkpoints/` is git-ignored because it can hold local paths.
+* **Speed comparisons:** PyTorch checkpoints run in PyTorch by default. Add `--runtime onnx` to time them on
+  the same runtime as the models above.
+* **Other data:** any dataset in MOT layout works. Set `dataset.split_dir` and give it its own
+  `dataset.name`, or keep several configs and choose one with `--config` or `REIDBENCH_CONFIG`.
+
+**New tracker:** add a runner in `reidbench/runners.py` (`step(std_dets, std_embs, loose_dets, loose_embs, warp)`
+-> list of `(id, x, y, w, h, score)`), its name in `TRACKER_NAMES`, and its parameters under `trackers`
+in the config.
 
 ## References
 

@@ -1,6 +1,6 @@
 """Stage 1 - person detection, cached once and shared by every tracker x ReID combination.
 
-For each sequence we store ``cache/dets/<detector>/<seq>.npz`` with, per frame, the boxes kept by
+For each sequence we store ``cache/<dataset>/dets/<detector>/<seq>.npz`` with, per frame, the boxes kept by
 class-agnostic NMS at IoU 0.95 (the "loose" set TrackTrack needs to recover detections suppressed
 by a stricter NMS). The standard detection set (NMS 0.80, TrackTrack's default) is stored as an
 index mask into the loose set, so ReID embeddings only have to be computed once per box.
@@ -24,14 +24,16 @@ def nms_mask(boxes: np.ndarray, scores: np.ndarray, iou: float) -> np.ndarray:
 
 
 def detect_sequence(model, seq, out_path: Path, imgsz=1280, conf=0.1, loose_iou=0.95, std_iou=0.80,
-                    min_box_area=0.0, log_every=100):
+                    min_box_area=0.0, log_every=100, device="cpu"):
+    if device == "cuda":
+        device = "cuda:0"  # the form every ultralytics version accepts
     frames, boxes, scores, std = [], [], [], []
     t_model = 0.0
     for fid in range(1, seq.length + 1):
         img = seq.image(fid)
         t0 = time.perf_counter()
         r = model.predict(img, imgsz=imgsz, conf=conf, iou=loose_iou, classes=[0], max_det=1000,
-                          agnostic_nms=True, verbose=False)[0]
+                          agnostic_nms=True, verbose=False, device=device)[0]
         t_model += time.perf_counter() - t0
         b = r.boxes.xyxy.cpu().numpy().astype(np.float32)
         s = r.boxes.conf.cpu().numpy().astype(np.float32)

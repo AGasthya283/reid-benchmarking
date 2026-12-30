@@ -11,16 +11,26 @@ Backends
 * ``onnx``      - any ONNX person-ReID model (e.g. ``yolov26n-reid.onnx``) via onnxruntime.
 * ``torchreid`` - KaiyangZhou/deep-person-reid (OSNet etc.), PyTorch.
 * ``fastreid``  - JDAI-CV/fast-reid (BoT / AGW / SBS ResNets), PyTorch.
+* ``torchscript`` - a TorchScript archive (``torch.jit.save``).
+* ``custom``    - any PyTorch model: ``factory: "module:function"`` returns an nn.Module.
+
+Checkpoints can run code when they are loaded, so only load ones you trust.
 """
 from __future__ import annotations
 
+import hashlib
+import importlib
+import json
 import os
 import sys
 import time
+import warnings
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+from reidbench.gpu import resolve_device
 
 ROOT = Path(__file__).resolve().parents[2]
 THIRD_PARTY = ROOT / "third_party"
@@ -45,6 +55,7 @@ class Embedder:
         self.rgb = rgb
         self.batch_size = batch_size
         self.scale = scale
+        self.device = "cpu"  # the device the model really runs on
         self.dim = None
         self.time_s = 0.0  # pure model forward time (no cropping), for throughput reporting
         self.n_crops = 0
@@ -77,8 +88,8 @@ class Embedder:
         out = []
         t0 = time.perf_counter()
         for i in range(0, len(x), self.batch_size):
-            out.append(np.asarray(self.forward(x[i:i + self.batch_size]), dtype=np.float32).reshape(
-                len(x[i:i + self.batch_size]), -1))
+            batch = x[i:i + self.batch_size]
+            out.append(_features(self.forward(batch), len(batch)))
         self.time_s += time.perf_counter() - t0
         self.n_crops += len(x)
         f = np.concatenate(out)
@@ -87,27 +98,64 @@ class Embedder:
         return f
 
 
+def _features(out, n: int) -> np.ndarray:
+    f = np.asarray(out, dtype=np.float32)
+    while f.ndim > 2 and f.shape[-1] == 1:
+        f = f[..., 0]
+    if f.ndim != 2 or len(f) != n:
+        raise ValueError(f"model output has shape {f.shape} for a batch of {n}; expected (N, D) features "
+                         "(a feature map or a list of logits is not an embedding)")
+    return f
+
+
+def _session(path, threads, device: str):
+    """onnxruntime session on the requested device; returns (session, device really used)."""
+    import onnxruntime as ort
+
+    want = resolve_device(device)
+    providers = ["CPUExecutionProvider"]
+    if want == "cuda":
+        import torch  # noqa: F401  (loads the CUDA libraries shipped in the torch wheel)
+
+        if hasattr(ort, "preload_dlls"):
+            ort.preload_dlls()
+        providers.insert(0, "CUDAExecutionProvider")
+    so = ort.SessionOptions()
+    if threads:
+        so.intra_op_num_threads = int(threads)
+    sess = ort.InferenceSession(str(path), so, providers=providers)
+    used = "cuda" if "CUDAExecutionProvider" in sess.get_providers() else "cpu"
+    if used != want:
+        msg = "onnxruntime could not use CUDA (is onnxruntime-gpu installed and does it match the CUDA version?)"
+        if device == "cuda":
+            raise RuntimeError(msg)
+        warnings.warn(msg + "; running on the CPU")
+    return sess, used
+
+
 # --------------------------------------------------------------------------------------------
 class OnnxEmbedder(Embedder):
     """Generic ONNX ReID model. Input size is read from the model when static."""
 
-    def __init__(self, weights, input_hw=None, threads=None, **kw):
-        import onnxruntime as ort
-
-        so = ort.SessionOptions()
-        if threads:
-            so.intra_op_num_threads = int(threads)
-        self.sess = ort.InferenceSession(str(_resolve(weights)), so, providers=["CPUExecutionProvider"])
+    def __init__(self, weights, input_hw=None, threads=None, output=None, device="auto", **kw):
+        self.sess, used = _session(_resolve(weights), threads, device)
         inp = self.sess.get_inputs()[0]
         self.inp_name = inp.name
         shape = inp.shape
+        if len(shape) != 4:
+            raise ValueError(f"model input has shape {shape}; expected NCHW images")
+        fixed = [d if isinstance(d, int) else None for d in shape]
         if input_hw is None:
-            if isinstance(shape[2], int) and isinstance(shape[3], int):
-                input_hw = (shape[2], shape[3])
-            else:
-                input_hw = (256, 128)
-        self.static_batch = shape[0] if isinstance(shape[0], int) else None
+            input_hw = (fixed[2] or 256, fixed[3] or 128)
+        elif any(f and f != int(v) for f, v in zip(fixed[2:], input_hw)):
+            raise ValueError(f"input_hw {list(input_hw)} contradicts the model's fixed input shape {shape}")
+        names = [o.name for o in self.sess.get_outputs()]
+        if output is not None and output not in names:
+            raise ValueError(f"no output named {output!r}; the model has {names}")
+        self.out_name = output or names[0]
+        self.static_batch = fixed[0]
         super().__init__(input_hw=input_hw, **kw)
+        self.device = used
         if self.static_batch:
             self.batch_size = self.static_batch
 
@@ -115,23 +163,24 @@ class OnnxEmbedder(Embedder):
         n = len(x)
         if self.static_batch and n < self.static_batch:  # pad a static-batch model
             x = np.concatenate([x, np.zeros((self.static_batch - n, *x.shape[1:]), np.float32)])
-        return self.sess.run(None, {self.inp_name: x})[0][:n]
+        return self.sess.run([self.out_name], {self.inp_name: x})[0][:n]
 
 
 # --------------------------------------------------------------------------------------------
 class _TorchEmbedder(Embedder):
-    """Subclasses build ``self.model`` (an eval-mode nn.Module mapping a normalised NCHW batch to
+    """Subclasses build ``self.model`` (an nn.Module on the CPU mapping a normalised NCHW batch to
     (N, D) features) and then call ``super().__init__``.
 
     runtime="torch": run the PyTorch module directly.
-    runtime="onnx" : export the PyTorch module to ONNX once (cached next to the weights), verify
-                     parity against PyTorch (cosine >= 0.9999 on a probe batch; the measured value is recorded) and run it with
-                     onnxruntime. On this CPU-only box onnxruntime is 1.5-3x faster than PyTorch
-                     for these architectures (depthwise / IBN convs), and it puts every model on the
-                     same runtime for the speed column.
+    runtime="onnx" : export the PyTorch module to ONNX once (cached; the file name carries the
+                     checkpoint fingerprint), verify parity against PyTorch (cosine >= 0.9999 on a
+                     probe batch; the measured value is recorded) and run it with onnxruntime. On a
+                     CPU onnxruntime is 1.5-3x faster than PyTorch for these architectures
+                     (depthwise / IBN convs), and it puts every model on the same runtime for the
+                     speed column.
     """
 
-    def __init__(self, threads=None, runtime="torch", onnx_path=None, **kw):
+    def __init__(self, threads=None, runtime="torch", onnx_path=None, device="auto", **kw):
         import torch
 
         if threads:
@@ -139,41 +188,82 @@ class _TorchEmbedder(Embedder):
         self.torch = torch
         self.runtime = runtime
         super().__init__(**kw)
+        self.model = self.model.float().eval()
         if runtime == "onnx":
-            self._init_onnx(onnx_path, threads)
+            self._init_onnx(onnx_path, threads, device)
+        else:
+            self.device = resolve_device(device)
+            self.model = self.model.to(self.device)
 
     def _torch_forward(self, x):
         with self.torch.inference_mode():
             # copy: fast-reid's preprocess_image normalises its input tensor in place, and
             # torch.from_numpy shares memory with the caller's array
-            return self.model(self.torch.from_numpy(x.copy())).float().cpu().numpy()
+            out = self.model(self.torch.from_numpy(x.copy()).to(self.device))
+            if not isinstance(out, self.torch.Tensor):
+                raise ValueError(f"model returned {type(out).__name__}; expected one (N, D) tensor")
+            return out.float().cpu().numpy()
 
-    def _init_onnx(self, onnx_path, threads):
-        import onnxruntime as ort
-
+    def _init_onnx(self, onnx_path, threads, device):
         torch = self.torch
-        onnx_path = _resolve(onnx_path)
+        onnx_path = _resolve(onnx_path.format(h=self.h, w=self.w))
         probe = np.random.default_rng(0).standard_normal((4, 3, self.h, self.w)).astype(np.float32)
+        a = _features(self._torch_forward(probe), len(probe))  # export and reference stay on the CPU
+        target = onnx_path
         if not onnx_path.exists():
             onnx_path.parent.mkdir(parents=True, exist_ok=True)
-            with torch.inference_mode():
-                torch.onnx.export(self.model, torch.from_numpy(probe), str(onnx_path), input_names=["images"],
-                                  output_names=["features"], opset_version=17, dynamo=False,
-                                  dynamic_axes={"images": {0: "batch"}, "features": {0: "batch"}})
-        so = ort.SessionOptions()
-        if threads:
-            so.intra_op_num_threads = int(threads)
-        self.sess = ort.InferenceSession(str(onnx_path), so, providers=["CPUExecutionProvider"])
-        a = self._torch_forward(probe).reshape(len(probe), -1)
-        b = self.sess.run(None, {"images": probe})[0].reshape(len(probe), -1)
-        cos = (a * b).sum(1) / (np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1) + 1e-12)
-        assert cos.min() >= 0.9999, f"ONNX export parity check failed: min cosine {cos.min()}"
+            # renamed only after the parity check, so a bad export is never reused
+            target = onnx_path.with_name(f"{onnx_path.stem}.{os.getpid()}.tmp")
+        try:
+            if target != onnx_path:
+                with torch.inference_mode():
+                    torch.onnx.export(self.model, torch.from_numpy(probe.copy()), str(target),
+                                      input_names=["images"], output_names=["features"], opset_version=17,
+                                      dynamo=False, dynamic_axes={"images": {0: "batch"}, "features": {0: "batch"}})
+            self.sess, used = _session(target, threads, device)
+            b = _features(self.sess.run(None, {"images": probe})[0], len(probe))
+            cos = (a * b).sum(1) / (np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1) + 1e-12)
+            if not cos.min() >= 0.9999:
+                raise ValueError(f"ONNX export parity check failed: min cosine {cos.min()}")
+            if target != onnx_path:
+                os.replace(target, onnx_path)
+        finally:
+            if target != onnx_path:
+                target.unlink(missing_ok=True)
+        self.device = used
         self.onnx_parity = float(cos.min())
 
     def forward(self, x):
         if self.runtime == "onnx":
             return self.sess.run(None, {"images": x})[0]
         return self._torch_forward(x)
+
+
+class TorchScriptEmbedder(_TorchEmbedder):
+    def __init__(self, weights, **kw):
+        import torch
+
+        self.model = torch.jit.load(str(_resolve(weights)), map_location="cpu")
+        super().__init__(**kw)
+
+
+class CustomEmbedder(_TorchEmbedder):
+    """``factory(weights_path_or_None)`` returns the nn.Module; the module must be importable."""
+
+    def __init__(self, factory, weights=None, **kw):
+        import torch
+
+        module, sep, func = str(factory).partition(":")
+        if not sep or not module or not func:
+            raise ValueError(f"factory must look like 'module:function', got {factory!r}")
+        if str(ROOT) not in sys.path:
+            sys.path.append(str(ROOT))
+        build = getattr(importlib.import_module(module), func)
+        self.model = build(str(_resolve(weights)) if weights else None)
+        if not isinstance(self.model, torch.nn.Module):
+            raise ValueError(f"{factory} returned {type(self.model).__name__}, not an nn.Module")
+        self.model = self.model.cpu()
+        super().__init__(**kw)
 
 
 class TorchreidEmbedder(_TorchEmbedder):
@@ -208,7 +298,7 @@ class TorchreidEmbedder(_TorchEmbedder):
 class FastReIDEmbedder(_TorchEmbedder):
     """JDAI-CV/fast-reid. Uses the repo's own config + build_model + Checkpointer."""
 
-    def __init__(self, config, weights, **kw):
+    def __init__(self, config, weights, device="auto", **kw):
         sys.path.insert(0, str(THIRD_PARTY / "fast-reid"))
         from fastreid.config import get_cfg
         from fastreid.modeling.meta_arch import build_model
@@ -216,12 +306,13 @@ class FastReIDEmbedder(_TorchEmbedder):
         cfg = get_cfg()
         cfg.merge_from_file(str(THIRD_PARTY / "fast-reid" / config))
         cfg.MODEL.BACKBONE.PRETRAIN = False
-        cfg.MODEL.DEVICE = "cpu"
+        # an ONNX export is made on the CPU
+        cfg.MODEL.DEVICE = "cpu" if kw.get("runtime") == "onnx" else resolve_device(device)
         cfg.MODEL.WEIGHTS = str(_resolve(weights))
         cfg.freeze()
         import torch
 
-        model = build_model(cfg)
+        model = build_model(cfg).cpu()
         # The v0.1.1 model-zoo checkpoints predate a head refactor: ``heads.bnneck`` is now
         # ``heads.bottleneck.0``. fast-reid's
         # Checkpointer silently skips such keys (leaving a freshly initialised BNNeck), so remap them
@@ -246,26 +337,66 @@ class FastReIDEmbedder(_TorchEmbedder):
         # fast-reid normalises inside the model (PIXEL_MEAN/STD on 0-255 RGB input)
         kw.setdefault("input_hw", tuple(cfg.INPUT.SIZE_TEST))
         kw.update(mean=(0, 0, 0), std=(1, 1, 1), scale=1.0, rgb=True)
-        super().__init__(**kw)
+        super().__init__(device=device, **kw)
 
 
 BACKENDS = {
     "onnx": OnnxEmbedder,
     "torchreid": TorchreidEmbedder,
     "fastreid": FastReIDEmbedder,
+    "torchscript": TorchScriptEmbedder,
+    "custom": CustomEmbedder,
 }
+_COMMON_KEYS = {"backend", "runtime", "onnx_path", "weights", "input_hw", "mean", "std", "scale", "rgb",
+                "batch_size", "name", "description", "source"}
+_EXTRA_KEYS = {"onnx": {"output"}, "torchreid": {"arch", "num_classes"}, "fastreid": {"config"},
+               "torchscript": set(), "custom": {"factory"}}
+_REQUIRED_KEYS = {"onnx": ["weights"], "torchreid": ["arch", "weights"], "fastreid": ["config", "weights"],
+                  "torchscript": ["weights"], "custom": ["factory"]}
+_FEATURE_KEYS = ("backend", "runtime", "arch", "num_classes", "config", "factory", "input_hw", "mean", "std",
+                 "scale", "rgb", "output")
 
 
-def build_embedder(spec: dict, threads=None, name=None) -> Embedder:
+def fingerprint(spec: dict) -> str:
+    """Short hash of the weights and of every spec field that changes the features."""
+    h = hashlib.sha256()
+    if spec.get("weights"):
+        path = _resolve(spec["weights"])
+        data = path.with_name(path.name + ".data")  # external weights of a large ONNX model
+        for p in [path, data] if data.exists() else [path]:
+            with open(p, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+    h.update(json.dumps({k: spec.get(k) for k in _FEATURE_KEYS}, sort_keys=True).encode())
+    return h.hexdigest()[:16]
+
+
+def build_embedder(spec: dict, threads=None, name=None, device="auto") -> Embedder:
     spec = dict(spec)
-    kind = spec.pop("backend")
-    if spec.get("runtime") == "onnx" and not spec.get("onnx_path"):
-        spec["onnx_path"] = f"weights/onnx/{name or kind}_{spec['input_hw'][0]}x{spec['input_hw'][1]}.onnx"
+    label = f"model {name!r}" if name else "model"
+    kind = spec.get("backend")
+    if kind not in BACKENDS:
+        raise ValueError(f"{label}: unknown backend {kind!r}; choose one of {', '.join(BACKENDS)}")
+    unknown = sorted(set(spec) - _COMMON_KEYS - _EXTRA_KEYS[kind])
+    if unknown:
+        raise ValueError(f"{label}: unknown keys for backend {kind!r}: {', '.join(unknown)}")
+    missing = [k for k in _REQUIRED_KEYS[kind] if not spec.get(k)]
+    if missing:
+        raise ValueError(f"{label}: backend {kind!r} needs {', '.join(missing)}")
+    if spec.get("runtime") not in (None, "torch", "onnx"):
+        raise ValueError(f"{label}: runtime must be 'torch' or 'onnx', got {spec['runtime']!r}")
+    if spec.get("weights") and not _resolve(spec["weights"]).is_file():
+        raise FileNotFoundError(f"{label}: weight file not found: {spec['weights']}")
+    if kind != "onnx" and spec.get("runtime") == "onnx" and not spec.get("onnx_path"):
+        # {h}x{w} is filled in once the input size is known
+        spec["onnx_path"] = f"weights/onnx/{name or kind}_{{h}}x{{w}}_{fingerprint(spec)}.onnx"
     if kind == "onnx":
         spec.pop("runtime", None)
-    spec.pop("name", None)
-    spec.pop("description", None)
-    spec.pop("source", None)
-    if "input_hw" in spec and spec["input_hw"] is not None:
+        spec.pop("onnx_path", None)
+    for key in ("backend", "name", "description", "source"):
+        spec.pop(key, None)
+    if spec.get("input_hw") is None:
+        spec.pop("input_hw", None)
+    else:
         spec["input_hw"] = tuple(spec["input_hw"])
-    return BACKENDS[kind](threads=threads, **spec)
+    return BACKENDS[kind](threads=threads, device=device, **spec)

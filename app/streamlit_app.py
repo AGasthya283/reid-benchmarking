@@ -13,6 +13,7 @@ Pages
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import shutil
@@ -29,72 +30,113 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from reidbench.cache import NO_REID, Cache  # noqa: E402
+from reidbench.config import load_config  # noqa: E402
 from reidbench.data import load_sequences, write_eval_gt  # noqa: E402
 from reidbench.detect import load_dets  # noqa: E402
+from reidbench.gpu import GpuMonitor, resolve_device  # noqa: E402
+from reidbench.runners import NEEDS_REID, RUNNERS, TRACKER_NAMES  # noqa: E402
 from reidbench.viz import (by_frame, draw_frame, id_switch_frames, load_gt, load_mot,  # noqa: E402
                            render_sequence_video)
 
 st.set_page_config(page_title="ReID Benchmark Lab", page_icon="🎯", layout="wide")
 
-TRACKER_NAMES = {"deepocsort": "Deep OC-SORT", "tracktrack": "TrackTrack", "fasttracker": "FastTracker"}
-# categorical slots 1-4 (validated palette), neutral grey for the no-ReID baseline
-REID_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]
+# categorical slots 1-8 (validated colour-blind-friendly palette), neutral grey for the no-ReID baseline
+REID_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#008300", "#4a3aa7", "#e34948", "#e87ba4"]
 NONE_COLOR = "#8c8c86"
-NO_REID = "none"
 
 
 # ------------------------------------------------------------------------------------------ data
-@st.cache_data
-def load_cfg():
-    return yaml.safe_load(open(ROOT / "configs" / "benchmark.yaml"))
-
-
-CFG = load_cfg()
+# not cached: a newly registered checkpoint shows up on the next rerun
+try:
+    CFG = load_config()
+except (OSError, ValueError, yaml.YAMLError) as e:
+    st.error(f"Cannot load the config: {e}")
+    st.stop()
 DET = CFG["detector"]["name"]
 RUN_DIR = ROOT / "results" / f"{CFG['dataset']['name']}__{DET}"
+CACHE = Cache(CFG, ROOT)
+SPLIT_DIR = ROOT / CFG["dataset"]["split_dir"]
 REID_KEYS = list(CFG["reid_models"])
-COLOR_OF = {k: REID_COLORS[i % 4] for i, k in enumerate(REID_KEYS)} | {NO_REID: NONE_COLOR}
+TRACKERS = [t for t in CFG["trackers"] if t in RUNNERS]
+
+
+def color_of(reid_names):
+    """Config order first, so a model keeps its colour; names only found in old results come after."""
+    keys = REID_KEYS + sorted(set(reid_names) - set(REID_KEYS) - {NO_REID})
+    return {k: REID_COLORS[i % len(REID_COLORS)] for i, k in enumerate(keys)} | {NO_REID: NONE_COLOR}
 
 
 @st.cache_resource
+def _load_sequences(split_dir, names):
+    return {s.name: s for s in load_sequences(split_dir, names)}
+
+
 def sequences():
-    return {s.name: s for s in load_sequences(ROOT / CFG["dataset"]["split_dir"])}
+    if not SPLIT_DIR.is_dir():
+        return {}
+    return _load_sequences(str(SPLIT_DIR), CFG["dataset"].get("sequences"))
 
 
-@st.cache_data
+def have_sequences(images=False):
+    """False, with a message saying what is missing, when the page cannot work."""
+    seqs = sequences()
+    if not seqs:
+        st.info(f"No sequences found in `{CFG['dataset']['split_dir']}`. Get the dataset (see the README) or "
+                "set `dataset.split_dir` in the config.")
+    elif images and not all(s.frames for s in seqs.values()):
+        st.info(f"This page shows video frames, but some sequences in `{CFG['dataset']['split_dir']}` have no images.")
+    else:
+        return True
+    return False
+
+
+def has_gt(seq_name):
+    return (sequences()[seq_name].root / "gt" / "gt.txt").exists()
+
+
 def gt_of(seq_name):
-    return load_gt(sequences()[seq_name].root)
+    return load_gt(sequences()[seq_name].root) if has_gt(seq_name) else np.zeros((0, 7))
 
 
 def det_path(seq):
-    return ROOT / "cache" / "dets" / DET / f"{seq}.npz"
+    return CACHE.dets(seq)
 
 
 def emb_path(reid, seq):
-    return ROOT / "cache" / "emb" / DET / reid / f"{seq}.npy"
+    return CACHE.emb(reid, seq)
 
 
 def gmc_path(seq):
-    return ROOT / "cache" / "gmc" / f"{seq}.npy"
+    return CACHE.gmc(seq)
 
 
 def cached_ready(seq, reid):
     ok = det_path(seq).exists() and gmc_path(seq).exists()
-    return ok and (reid == NO_REID or emb_path(reid, seq).exists())
+    return ok and (reid == NO_REID or CACHE.emb_current(reid, seq))
 
 
 @st.cache_data
+def _load_dets(path, mtime):
+    return load_dets(path)
+
+
 def load_dets_c(seq):
-    return load_dets(det_path(seq))
+    return _load_dets(str(det_path(seq)), det_path(seq).stat().st_mtime)
 
 
 @st.cache_data(max_entries=8)
+def _load_emb(path, mtime):  # mtime: reload after a model is re-embedded
+    e = np.load(path).astype(np.float32)
+    n = np.linalg.norm(e, axis=1, keepdims=True)
+    return np.divide(e, n, out=np.zeros_like(e), where=n > 0)
+
+
 def load_emb_c(reid, seq):
     if reid == NO_REID:
         return None
-    e = np.load(emb_path(reid, seq)).astype(np.float32)
-    n = np.linalg.norm(e, axis=1, keepdims=True)
-    return np.divide(e, n, out=np.zeros_like(e), where=n > 0)
+    p = emb_path(reid, seq)
+    return _load_emb(str(p), p.stat().st_mtime)
 
 
 def run_tags():
@@ -113,7 +155,13 @@ def metrics():
 @st.cache_data(ttl=30)
 def speed():
     p = RUN_DIR / "speed.json"
-    return json.loads(p.read_text()) if p.exists() else None
+    if not p.exists():
+        return None
+    sp = json.loads(p.read_text())
+    # leave out speeds measured with another checkpoint of the same name (older files do not say)
+    sp["reid"] = {k: v for k, v in sp["reid"].items() if k not in REID_KEYS or not (v or {}).get("fingerprint")
+                  or CACHE.fingerprint(k) in (None, v["fingerprint"])}
+    return sp
 
 
 def tag_label(tag):
@@ -128,12 +176,15 @@ def reid_options(include_none=True):
 # ----------------------------------------------------------------------------------- leaderboard
 def page_leaderboard():
     st.title("Leaderboard")
-    st.caption(f"{CFG['dataset']['name']} (MOT17 train, 7 sequences, first 50% of frames) · detector "
-               f"`{DET}` · pedestrian class · online results (no interpolation)")
+    ds, seqs = CFG["dataset"], sequences()
+    data = (f"{len(seqs)} sequences, {sum(s.length for s in seqs.values())} frames" if seqs
+            else "dataset not on this machine")
+    st.caption(f"{ds['name']} ({ds.get('benchmark', 'MOT17')} rules, {data}) · detector `{DET}` · "
+               f"{', '.join(ds.get('eval_classes') or ['pedestrian'])} class · online results (no interpolation)")
     m = metrics()
     if not m:
-        st.info("No `metrics.json` yet - the benchmark is still running "
-                "(`python scripts/run_benchmark.py`). Pages that use the caches already work.")
+        st.info(f"No `metrics.json` in `results/{RUN_DIR.name}` yet. Run `python scripts/run_benchmark.py`; "
+                "pages that only need the caches work as soon as those exist.")
         return
     rows = []
     for tag, per in m.items():
@@ -144,7 +195,7 @@ def page_leaderboard():
     df = pd.DataFrame(rows)
     sp = speed()
     if sp:
-        df["ReID ms/crop"] = df["ReID"].map(lambda r: sp["reid"].get(r, {}).get("ms_per_crop_bs32", np.nan))
+        df["ReID ms/crop"] = df["ReID"].map(lambda r: (sp["reid"].get(r) or {}).get("ms_per_crop_bs32") or np.nan)
 
     best = df.loc[df["HOTA"].idxmax()]
     c1, c2, c3, c4 = st.columns(4)
@@ -161,12 +212,14 @@ def page_leaderboard():
 
     import altair as alt
 
-    metric = st.segmented_control("Metric", [k for k in ["HOTA", "AssA", "IDF1", "IDP", "IDR", "IDSW", "MOTA", "MOTP"] if k in df], default="HOTA")
-    order = [k for k in reid_options() if k in set(df["ReID"])]
+    metric = st.segmented_control("Metric", [k for k in ["HOTA", "AssA", "IDF1", "IDP", "IDR", "IDSW", "MOTA", "MOTP"]
+                                             if k in df], default="HOTA") or "HOTA"
+    colors = color_of(df["ReID"])
+    order = [k for k in colors if k in set(df["ReID"])]
     chart = (alt.Chart(df).mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4, size=18)
              .encode(x=alt.X("ReID:N", sort=order, title=None, axis=alt.Axis(labels=False, ticks=False)),
                      y=alt.Y(f"{metric}:Q", title=metric, scale=alt.Scale(zero=metric != "HOTA")),
-                     color=alt.Color("ReID:N", scale=alt.Scale(domain=order, range=[COLOR_OF[k] for k in order]),
+                     color=alt.Color("ReID:N", scale=alt.Scale(domain=order, range=[colors[k] for k in order]),
                                      legend=alt.Legend(orient="top", title=None)),
                      column=alt.Column("Tracker:N", title=None, sort=list(TRACKER_NAMES.values()),
                                        header=alt.Header(labelFontSize=13, labelOrient="bottom")),
@@ -191,15 +244,31 @@ def page_leaderboard():
                                  "IDF1": v["IDF1"], "IDSW": v["IDSW"]})
     sdf = pd.DataFrame(seq_rows)
     pm = st.segmented_control("Per-sequence metric", ["HOTA", "IDF1", "IDSW"], default="HOTA", key="psm")
+    pm = pm or "HOTA"
     piv = sdf.pivot(index="run", columns="sequence", values=pm)
     st.dataframe(piv.style.format("{:.1f}" if pm != "IDSW" else "{:.0f}")
                  .background_gradient(cmap="Blues" if pm != "IDSW" else "Oranges", axis=0))
     if sp:
-        st.subheader("Speed (isolated, CPU)")
-        st.caption(f"{sp['threads']} threads · detector {sp['detector_s_per_frame']:.2f} s/frame")
-        st.dataframe(pd.DataFrame(sp["reid"]).T.rename(columns=lambda c: c.replace("_", " ")),
-                     column_config={c: st.column_config.NumberColumn(format="%.1f")
-                                    for c in pd.DataFrame(sp["reid"]).T.rename(columns=lambda c: c.replace("_", " ")).columns})
+        speed_section(sp)
+
+
+def speed_section(sp):
+    device = sp.get("device")
+    label = f"{device} ({sp['gpu_name']})" if device == "cuda" and sp.get("gpu_name") else device
+    st.subheader(f"Speed (isolated, {label or 'CPU'})")  # files without "device" were measured on CPU
+    det = sp.get("detector_s_per_frame")
+    st.caption(f"{sp.get('threads', '?')} threads" + (f" · detector {det:.2f} s/frame" if det is not None else ""))
+    rows = {}
+    for name, entry in sp["reid"].items():
+        row = {k.replace("_", " "): v for k, v in (entry or {}).items() if k != "gpu"}
+        gpu = (entry or {}).get("gpu")
+        if gpu:
+            row |= {"GPU util %": gpu.get("util_mean"), "peak VRAM MB": gpu.get("vram_peak_mb")}
+        rows[name] = row
+    df = pd.DataFrame.from_dict(rows, orient="index").apply(pd.to_numeric, errors="coerce")
+    st.dataframe(df, column_config={c: st.column_config.NumberColumn(format="%.1f") for c in df.columns})
+    if any((e or {}).get("gpu") for e in sp["reid"].values()):
+        st.caption("GPU figures are for the whole GPU, so they include any other process using it.")
 
 
 # ---------------------------------------------------------------------------------- video viewer
@@ -220,18 +289,31 @@ def frame_image(seq_name, f, tracks_by_f, sw, gt_by_f, show_gt, title, trail):
 
 
 @st.cache_data(max_entries=16)
+def _load_tracks(path, mtime):
+    return load_mot(path)
+
+
+def tracks_path(tag, seq):
+    return RUN_DIR / "trackers" / tag / "data" / f"{seq}.txt"
+
+
 def run_tracks(tag, seq):
-    return load_mot(RUN_DIR / "trackers" / tag / "data" / f"{seq}.txt")
+    p = tracks_path(tag, seq)
+    return _load_tracks(str(p), p.stat().st_mtime)
 
 
 def page_viewer():
     st.title("Video viewer")
-    tags = [t for t in run_tags() if (RUN_DIR / "trackers" / t / "data").exists()]
-    if not tags:
-        st.info("No tracking runs on disk yet.")
+    ready = {s: [t for t in run_tags() if tracks_path(t, s).exists()] for s in sequences()}
+    ready = {s: tags for s, tags in ready.items() if tags}
+    if not have_sequences(images=True):
+        return
+    if not ready:
+        st.info("No tracking results on disk yet. Run `python scripts/run_benchmark.py`.")
         return
     c = st.columns([1, 2, 2])
-    seq = c[0].selectbox("Sequence", list(sequences()))
+    seq = c[0].selectbox("Sequence", list(ready))
+    tags = ready[seq]
     a = c[1].selectbox("Run A", tags, format_func=tag_label, index=0)
     b = c[2].selectbox("Run B", tags, format_func=tag_label, index=min(1, len(tags) - 1))
     o = st.columns(4)
@@ -259,7 +341,7 @@ def page_viewer():
         cols = st.columns(2)
         for col, t in zip(cols, (a, b)):
             out = RUN_DIR / "videos" / t / f"{seq}.mp4"
-            if not out.exists():
+            if not out.exists() or out.stat().st_mtime < tracks_path(t, seq).stat().st_mtime:
                 with col:
                     bar = st.progress(0.0, text=f"Rendering {tag_label(t)} ...")
                     render_sequence_video(s, out, tracks=run_tracks(t, seq), gt=gt, title=tag_label(t), scale=0.5,
@@ -275,12 +357,15 @@ def page_live():
     st.caption("A benchmark sequence is streamed as a simulated camera feed and tracked online, frame by "
                "frame, from the cached detections / embeddings / camera motion (identical to the benchmark run). "
                "For the full live chain including the detector, use **Test videos**.")
+    if not have_sequences(images=True):
+        return
     c = st.columns(4)
     seq = c[0].selectbox("Sequence", list(sequences()))
-    tracker = c[1].selectbox("Tracker", list(TRACKER_NAMES), format_func=TRACKER_NAMES.get)
-    reids = [r for r in reid_options(tracker != "tracktrack") if cached_ready(seq, r)]
+    tracker = c[1].selectbox("Tracker", TRACKERS, format_func=TRACKER_NAMES.get)
+    reids = [r for r in reid_options(tracker not in NEEDS_REID) if cached_ready(seq, r)]
     if not reids:
-        st.warning("Caches for this sequence are not ready yet.")
+        st.warning("No detection / embedding / camera-motion caches for this sequence yet. "
+                   "Run `python scripts/run_benchmark.py`.")
         return
     reid = c[2].selectbox("ReID", reids)
     speedup = c[3].select_slider("Playback", [0.25, 0.5, 1.0, 2.0, 4.0, "max"], value=1.0)
@@ -368,16 +453,20 @@ def page_bench():
     st.title("Test bench")
     st.caption("Re-run any tracker × ReID combination with your own hyper-parameters on the cached "
                "detections/embeddings and score it against GT. Association-only, so a full sequence takes seconds.")
+    if not have_sequences():
+        return
+    scored = [s for s in sequences() if has_gt(s)]
     c = st.columns([1, 1, 2])
-    tracker = c[0].selectbox("Tracker", list(TRACKER_NAMES), format_func=TRACKER_NAMES.get, key="bt")
-    opts = reid_options(tracker != "tracktrack")
-    ready = [r for r in opts if any(cached_ready(s, r) for s in sequences())]
+    tracker = c[0].selectbox("Tracker", TRACKERS, format_func=TRACKER_NAMES.get, key="bt")
+    opts = reid_options(tracker not in NEEDS_REID)
+    ready = [r for r in opts if any(cached_ready(s, r) for s in scored)]
     if not ready:
-        st.warning("No ReID setting has ready caches for this tracker yet - the benchmark is still running.")
+        st.warning("No ReID setting has caches and ground truth ready for this tracker yet. "
+                   "Run `python scripts/run_benchmark.py`.")
         return
     reid = c[1].selectbox("ReID", ready, key="br",
                           help="only settings whose detections/embeddings are cached are listed")
-    avail = [s for s in sequences() if cached_ready(s, reid)]
+    avail = [s for s in scored if cached_ready(s, reid)]
     seq_sel = c[2].multiselect("Sequences", avail, default=avail[:2])
     base = CFG["trackers"][tracker]
     with st.expander("Hyper-parameters", expanded=True):
@@ -423,7 +512,8 @@ def page_bench():
         col.metric(k, f"{n:.2f}" if k != "IDSW" else int(n),
                    delta=(f"{delta:+.2f}" if k != "IDSW" else f"{int(delta):+d}") if changed else None,
                    delta_color="inverse" if k == "IDSW" else "normal")
-    st.caption(f"Association speed {fps_new:.0f} FPS · deltas vs the benchmark default parameters on the same sequences")
+    st.caption(f"Association speed {fps_new:.0f} FPS · deltas vs the benchmark default parameters on the same "
+               "sequences")
     df = pd.DataFrame({s: {k: v[k] for k in keys} for s, v in m_new.items()}).T
     st.dataframe(df, column_config={k: st.column_config.NumberColumn(format="%.2f") for k in keys if k != "IDSW"})
     st.session_state["bench_last"] = {"tracker": tracker, "reid": reid, "params": params, "metrics": m_new}
@@ -439,11 +529,38 @@ def get_detector(name):
     return YOLO(str(ROOT / "weights" / f"{name}.pt"))
 
 
-@st.cache_resource
-def get_embedder(reid):
+@st.cache_resource(max_entries=2)  # few entries: each one may hold GPU memory
+def get_embedder(reid, spec, threads, device):
     from reidbench.reid.backends import build_embedder
 
-    return build_embedder(CFG["reid_models"][reid], threads=CFG.get("threads"), name=reid)
+    return build_embedder(spec, threads=threads, name=reid, device=device)
+
+
+GPU_NOTE = "whole GPU, so other processes are included"
+
+
+def gpu_live(sample):
+    if not sample:
+        return ""
+    parts = [f"**GPU** {sample['util']:.0f}%" if sample.get("util") is not None else None,
+             f"**VRAM** {sample['vram_mb']:.0f} MB" if sample.get("vram_mb") is not None else None,
+             f"**power** {sample['power_w']:.0f} W" if sample.get("power_w") is not None else None]
+    return "".join(f" · {p}" for p in parts if p)
+
+
+def gpu_report(g):
+    if not g:
+        st.caption("No GPU usage was sampled (`nvidia-smi` unavailable or the run was too short).")
+        return
+    st.subheader("GPU usage")
+    c = st.columns(4)
+    fmt = lambda v, f: "n/a" if v is None else f.format(v)  # noqa: E731
+    c[0].metric("Utilisation mean / max", f"{fmt(g['util_mean'], '{:.0f}')} / {fmt(g['util_max'], '{:.0f}')} %")
+    c[1].metric("Peak VRAM", fmt(g["vram_peak_mb"], "{:.0f} MB"),
+                help=f"of {fmt(g['vram_total_mb'], '{:.0f}')} MB, {fmt(g['vram_start_mb'], '{:.0f}')} MB at the start")
+    c[2].metric("Mean power", fmt(g["power_mean_w"], "{:.0f} W"))
+    c[3].metric("Max temperature", fmt(g["temp_max_c"], "{:.0f} °C"))
+    st.caption(f"{g['name']}, {g['samples']} samples; {GPU_NOTE}.")
 
 
 def page_videos():
@@ -451,9 +568,14 @@ def page_videos():
     from reidbench.viz import H264Writer
 
     st.title("Test videos")
+    try:
+        device = resolve_device(CFG["device"])
+    except (RuntimeError, ValueError) as e:
+        st.error(f"Config `device: {CFG['device']}`: {e}")
+        return
     st.caption("Full live chain on a video: detector → ReID → camera-motion → tracker, every frame. "
                "Use a simulated test video (MOT17 sequences encoded as camera feeds, `scripts/make_videos.py --raw`) "
-               "or upload your own clip. CPU-only: the detector dominates the cost.")
+               f"or upload your own clip. Device: **{device}**.")
     vids = sorted((ROOT / "data" / "videos").glob("*.mp4"))
     src = st.radio("Source", ["Simulated test video", "Upload"], horizontal=True)
     path = None
@@ -471,20 +593,32 @@ def page_videos():
             if not path.exists():
                 path.write_bytes(up.getvalue())
     c = st.columns(5)
-    tracker = c[0].selectbox("Tracker", list(TRACKER_NAMES), format_func=TRACKER_NAMES.get, key="vt")
-    reid = c[1].selectbox("ReID", reid_options(tracker != "tracktrack"), key="vr")
+    tracker = c[0].selectbox("Tracker", TRACKERS, format_func=TRACKER_NAMES.get, key="vt")
+    reid = c[1].selectbox("ReID", reid_options(tracker not in NEEDS_REID), key="vr")
     det_name = c[2].selectbox("Detector", ["yolo26n", "yolo26l"],
-                              help="yolo26n is ~10x faster on CPU; the benchmark uses yolo26l @1280")
+                              help="yolo26n is the smaller, faster model; the benchmark uses yolo26l @1280")
     imgsz = c[3].select_slider("Detector size", [640, 960, 1280], value=960)
     max_frames = c[4].number_input("Max frames", 10, 3000, 150, 10)
+    if reid is None:
+        st.warning(f"{TRACKER_NAMES[tracker]} needs a ReID model and none is registered.")
+        return
     if path is None or not st.button("Run tracking", type="primary"):
         return
     seq = VideoSequence.from_file(path, max_frames=int(max_frames))
-    live = LiveSource(get_detector(det_name),
+    try:
+        detector = get_detector(det_name)
+        embedder = None
+        if reid != NO_REID:
+            embedder = get_embedder(reid, CFG["reid_models"][reid], CFG.get("threads"), device)
+    except Exception as e:  # missing package or weights, unsupported checkpoint, out of GPU memory
+        st.error(f"Could not load the models: {type(e).__name__}: {e}")
+        return
+    live = LiveSource(detector,
                       dict(imgsz=imgsz, conf=CFG["detector"]["conf"], iou=CFG["detector"]["nms_loose"], classes=[0],
-                           max_det=1000, agnostic_nms=True),
-                      get_embedder(reid) if reid != NO_REID else None,
-                      std_iou=CFG["detector"]["nms_std"])
+                           max_det=1000, agnostic_nms=True, device=device),
+                      embedder, std_iou=CFG["detector"]["nms_std"])
+    reid_device = embedder.device if embedder else None
+    st.caption(f"Detector on **{device}**" + (f" · ReID on **{reid_device}**" if embedder else " · no ReID"))
     trk = OnlineTracker(tracker, CFG["trackers"][tracker], seq, live, reid != NO_REID, CFG["output_filter"])
     out = ROOT / "cache" / "video_runs" / f"{path.stem}__{tracker}__{reid}__{det_name}{imgsz}.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -492,32 +626,38 @@ def page_videos():
     wr = H264Writer(out, seq.fps, W, H)
     view, bar, stat = st.empty(), st.progress(0.0), st.empty()
     timings, hist, ids, all_rows = [], {}, set(), []
+    monitor = GpuMonitor() if "cuda" in (device, reid_device) else None
     try:
-        for f in range(1, seq.length + 1):
-            img = seq.image(f)
-            rows, std, t = trk.step(f, img)
-            timings.append(t)
-            all_rows.append(rows)
-            for r in rows:
-                hist.setdefault(int(r[1]), []).append((r[2] + r[4] / 2, r[3] + r[5]))
-                hist[int(r[1])] = hist[int(r[1])][-30:]
-                ids.add(int(r[1]))
-            alive = {int(r[1]) for r in rows}
-            im = draw_frame(img, rows, trails={k: v for k, v in hist.items() if k in alive},
-                            title=f"{seq.name} #{f}  {TRACKER_NAMES[tracker]} + {reid}")
-            wr.write(cv2_resize(im, W, H))
-            if f % 3 == 1 or f == seq.length:
-                view.image(im[:, :, ::-1], use_container_width=True)
-            bar.progress(f / seq.length, text=f"frame {f}/{seq.length}")
-            tm = pd.DataFrame(timings[-20:]).mean()
-            stat.markdown(" · ".join(f"**{k.replace('_ms', '')}** {v:.0f} ms" for k, v in tm.items()) +
-                          f" · **tracks** {len(rows)} · **ids** {len(ids)}")
+        with monitor or contextlib.nullcontext():
+            for f in range(1, seq.length + 1):
+                img = seq.image(f)
+                rows, std, t = trk.step(f, img)
+                timings.append(t)
+                all_rows.append(rows)
+                for r in rows:
+                    hist.setdefault(int(r[1]), []).append((r[2] + r[4] / 2, r[3] + r[5]))
+                    hist[int(r[1])] = hist[int(r[1])][-30:]
+                    ids.add(int(r[1]))
+                alive = {int(r[1]) for r in rows}
+                im = draw_frame(img, rows, trails={k: v for k, v in hist.items() if k in alive},
+                                title=f"{seq.name} #{f}  {TRACKER_NAMES[tracker]} + {reid}")
+                wr.write(cv2_resize(im, W, H))
+                if f % 3 == 1 or f == seq.length:
+                    view.image(im[:, :, ::-1], use_container_width=True)
+                bar.progress(f / seq.length, text=f"frame {f}/{seq.length}")
+                tm = pd.DataFrame(timings[-20:]).mean()
+                stat.markdown(" · ".join(f"**{k.replace('_ms', '')}** {v:.0f} ms" for k, v in tm.items()) +
+                              f" · **tracks** {len(rows)} · **ids** {len(ids)}" +
+                              gpu_live(monitor.latest if monitor else None))
     finally:
         wr.close()
     bar.empty()
     tm = pd.DataFrame(timings).mean()
     st.success(f"Done: {seq.length} frames, {len(ids)} identities, "
-               f"{1000 / tm.sum():.2f} FPS end-to-end on this CPU.")
+               f"{1000 / tm.sum():.2f} FPS end-to-end (detector on {device}"
+               + (f", ReID on {reid_device})." if embedder else ")."))
+    if monitor:
+        gpu_report(monitor.summary())
     st.video(str(out))
     rows = np.concatenate(all_rows) if all_rows else np.zeros((0, 7))
     mot = "\n".join(f"{int(r[0])},{int(r[1])},{r[2]:.2f},{r[3]:.2f},{r[4]:.2f},{r[5]:.2f},{r[6]:.3f},-1,-1,-1"
@@ -542,8 +682,11 @@ with st.sidebar:
     page = st.radio("Page", list(PAGES), label_visibility="collapsed")
     st.divider()
     st.caption(f"Dataset `{CFG['dataset']['name']}` · detector `{DET}`")
-    n_ready = {r: sum(cached_ready(s, r) for s in sequences()) for r in REID_KEYS}
-    st.caption("Embedding caches: " + ", ".join(f"`{k}` {v}/{len(sequences())}" for k, v in n_ready.items()))
+    if sequences():
+        n_ready = {r: sum(cached_ready(s, r) for s in sequences()) for r in REID_KEYS}
+        st.caption("Embedding caches: " + ", ".join(f"`{k}` {v}/{len(sequences())}" for k, v in n_ready.items()))
+    else:
+        st.caption("Dataset not found on this machine.")
     st.caption(f"Evaluated runs: {len(metrics())}")
 
 PAGES[page]()

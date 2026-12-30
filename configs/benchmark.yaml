@@ -1,5 +1,6 @@
 # reid-benchmarking: MOT17 tracker x ReID grid
 threads: 4
+device: auto               # auto (GPU when available) | cpu | cuda; for detection and ReID
 
 dataset:
   name: MOT17-50
@@ -19,6 +20,7 @@ detector:
   nms_std: 0.80             # standard set fed to every tracker
 
 # Appearance models. Every model sees the same detections; embeddings are cached per model.
+# To add a checkpoint without editing this file: scripts/add_checkpoint.py (writes configs/checkpoints/<name>.yaml).
 # runtime: onnx -> PyTorch model is exported to ONNX once (parity-checked vs PyTorch) and run with
 #                  onnxruntime, so all models are timed on the same runtime.
 # runtime: torch -> run the PyTorch model directly.

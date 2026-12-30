@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import csv
 import json
-import platform
 from pathlib import Path
 
-TRACKER_NAMES = {"deepocsort": "Deep OC-SORT", "tracktrack": "TrackTrack", "fasttracker": "FastTracker"}
+from .cache import Cache
+from .gpu import cpu_name, merge_summaries
+from .runners import TRACKER_NAMES
+
 METRICS = ["HOTA", "AssA", "IDF1", "IDP", "IDR", "IDSW", "DetA", "MOTA", "MOTP", "FP", "FN"]
 
 
@@ -15,13 +17,14 @@ def _num(m: dict, key: str, fmt: str = ".2f") -> str:
     return "-" if m.get(key) is None else format(m[key], fmt)
 
 
-def _sum_json(paths, keys):
-    out = {k: 0.0 for k in keys}
-    for p in paths:
-        d = json.loads(Path(p).read_text())
-        for k in keys:
-            out[k] += d[k]
-    return out
+def _gpu_cells(gpu: dict | None) -> str:
+    gpu = gpu or {}
+    return f"{_num(gpu, 'util_mean', '.0f')} | {_num(gpu, 'vram_peak_mb', '.0f')}"
+
+
+def _devices(records) -> str:
+    """Timings recorded before the device was stored were all made on the CPU."""
+    return " and ".join(sorted({r.get("device", "cpu") for r in records})) or "cpu"
 
 
 def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
@@ -29,23 +32,26 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
     det_name = cfg["detector"]["name"]
     n_frames = sum(s.length for s in seqs)
 
-    det_s = 0.0
+    cache = Cache(cfg, root)
+    det_s, det_records = 0.0, []
     for s in seqs:
         import numpy as np
 
-        det_s += float(np.load(root / "cache" / "dets" / det_name / f"{s.name}.npz")["model_time_s"])
+        sidecar = cache.dets(s.name).with_suffix(".json")
+        det_records.append(json.loads(sidecar.read_text()) if sidecar.exists() else {})
+        det_s += float(np.load(cache.dets(s.name))["model_time_s"])
 
-    reid_stats = {}
-    for name in list(cfg["reid_models"]) + ["none"]:
-        if name == "none":
-            reid_stats[name] = {"crops": 0, "model_time_s": 0.0, "dim": 0}
-            continue
-        paths = [root / "cache" / "emb" / det_name / name / f"{s.name}.json" for s in seqs]
+    reid_stats, emb_records = {"none": {"crops": 0, "model_time_s": 0.0, "dim": 0}}, []
+    for name in cfg["reid_models"]:
+        paths = [cache.emb(name, s.name).with_suffix(".json") for s in seqs]
         if not all(p.exists() for p in paths):
             continue
-        st = _sum_json(paths, ["crops", "model_time_s"])
-        st["dim"] = json.loads(paths[0].read_text())["dim"]
-        reid_stats[name] = st
+        records = [json.loads(p.read_text()) for p in paths]
+        emb_records += records
+        reid_stats[name] = {"crops": sum(r["crops"] for r in records),
+                            "model_time_s": sum(r["model_time_s"] for r in records), "dim": records[0]["dim"],
+                            "fingerprint": records[0].get("fingerprint"),
+                            "gpu": merge_summaries([r.get("gpu") for r in records])}
 
     # Clean speed numbers (scripts/benchmark_speed.py, nothing else running) override the
     # pipeline's timings, which may have overlapped with other jobs.
@@ -53,26 +59,40 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
     sp = run_dir / "speed.json"
     if sp.exists():
         speed = json.loads(sp.read_text())
+    # New runs must not be combined with a speed.json from another computer, such as the published one.
+    new_runs = any((run_dir / "trackers" / t / "inputs.json").exists() for t in metrics)
+    if speed and new_runs and speed.get("cpu") != cpu_name():
+        speed = None
+    if speed:
+        # Speeds measured with another checkpoint of the same name do not count.
+        speed["reid"] = {k: v for k, v in speed["reid"].items()
+                         if k not in reid_stats or v.get("fingerprint") == reid_stats[k].get("fingerprint")}
 
     rows = []
     for tag, per_seq in sorted(metrics.items()):
         tracker, reid = tag.split("__", 1)
         timing = json.loads((run_dir / "trackers" / tag / "timing.json").read_text())
-        trk_s = sum(v["tracker_s"] for v in timing.values())
-        rs = reid_stats.get(reid, {"crops": 0, "model_time_s": 0.0, "dim": 0})
+        # Only the sequences scored here; None if one of them was not timed.
+        trk_s = sum(timing[s.name]["tracker_s"] for s in seqs) if all(s.name in timing for s in seqs) else None
+        rs = reid_stats.get(reid)
         c = per_seq["COMBINED_SEQ"]
+        # None means "not measured": counting it as 0 would overstate e2e FPS. "none" really is 0.
+        ms_crop, e2e = None, None
         if speed:
             sr = speed["reid"].get(reid, {})
-            ms_crop = sr.get("ms_per_crop_bs32", 0.0)
-            e2e = 1.0 / (speed["detector_s_per_frame"] + sr.get("ms_per_frame_real", 0.0) / 1000 + trk_s / n_frames)
-        else:
+            ms_crop = 0.0 if reid == "none" else sr.get("ms_per_crop_bs32")
+            ms_frame = 0.0 if reid == "none" else sr.get("ms_per_frame_real")
+            if None not in (ms_frame, trk_s):
+                e2e = 1.0 / (speed["detector_s_per_frame"] + ms_frame / 1000 + trk_s / n_frames)
+        elif rs:
             ms_crop = 1000 * rs["model_time_s"] / rs["crops"] if rs["crops"] else 0.0
-            e2e = n_frames / (det_s + rs["model_time_s"] + trk_s)
+            if trk_s is not None:
+                e2e = n_frames / (det_s + rs["model_time_s"] + trk_s)
         rows.append({
             "tracker": tracker, "reid": reid, **{m: c.get(m) for m in METRICS},
             "reid_ms_per_crop": ms_crop,
-            "reid_dim": rs["dim"],
-            "assoc_fps": n_frames / trk_s if trk_s else 0.0,
+            "reid_dim": rs["dim"] if rs else None,
+            "assoc_fps": n_frames / trk_s if trk_s else None,
             "e2e_fps": e2e,
             "per_seq": {k: v for k, v in per_seq.items() if k != "COMBINED_SEQ"},
         })
@@ -98,8 +118,18 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
     desc["none"] = "no appearance (tracker's motion-only configuration)"
     L = []
     L.append(f"# Results - {cfg['dataset']['name']}, detector `{det_name}`\n")
+    if speed:
+        device = speed.get("device", "cpu")
+        gpu_name = speed.get("gpu_name")
+        timed_on = f"speed measured on {device}"
+    else:
+        device = _devices(emb_records)
+        gpu_name = next((st["gpu"]["name"] for st in reid_stats.values() if st.get("gpu")), None)
+        timed_on = f"detector run on {_devices(det_records)}, ReID on {device}"
+    gpu_text = f" ({gpu_name})" if gpu_name and "cuda" in device else ""
     L.append(f"{len(seqs)} sequences, {n_frames} frames. Metrics from `reidbench/metrics` (pedestrian class). "
-             f"Hardware: {platform.processor() or platform.machine()}, {cfg.get('threads', 4)} CPU threads, no GPU.\n")
+             f"Hardware: {cpu_name()}, {cfg.get('threads', 4)} CPU threads; "
+             f"{timed_on}{gpu_text}.\n")
     L.append("## Main table\n")
     L.append("| Tracker | ReID model | HOTA | AssA | IDF1 | IDP | IDR | IDSW | DetA | MOTA | MOTP | ReID ms/crop | e2e FPS |")
     L.append("|---|---|" + "---:|" * 11)
@@ -113,30 +143,43 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
             if r is None:
                 continue
             hota = f"**{r['HOTA']:.2f}**" if r["HOTA"] == best else f"{r['HOTA']:.2f}"
-            ms = f"{r['reid_ms_per_crop']:.1f}" if r["reid_ms_per_crop"] else "-"
+            ms = f"{r['reid_ms_per_crop']:.1f}" if r["reid_ms_per_crop"] else "-"  # 0 for the baseline
             L.append(f"| {TRACKER_NAMES.get(tr, tr)} | `{reid}` | {hota} | {r['AssA']:.2f} | {r['IDF1']:.2f} | "
                      f"{_num(r, 'IDP')} | {_num(r, 'IDR')} | {r['IDSW']} | {r['DetA']:.2f} | {r['MOTA']:.2f} | "
-                     f"{_num(r, 'MOTP')} | {ms} | {r['e2e_fps']:.2f} |")
+                     f"{_num(r, 'MOTP')} | {ms} | {_num(r, 'e2e_fps')} |")
     L.append("")
     L.append("Bold = best HOTA per tracker. DetA is (almost) constant per tracker because all runs share the "
              "same detections; differences between ReID models show up in AssA / IDF1 / IDSW.\n")
     if speed:
+        cpu_only = [k for k, v in speed["reid"].items() if v.get("device", device) != device]
+        fallback = f" Run on the CPU instead: {', '.join(f'`{k}`' for k in cpu_only)}." if cpu_only else ""
+        bound = "CPU" if device == "cpu" else "GPU"
         L.append(f"**Speed columns** (from `speed.json`, measured in isolation on {speed['frames']} frames of "
-                 f"{speed['sequence']}, {speed['threads']} CPU threads): `ReID ms/crop` = onnxruntime forward time "
-                 "per person crop at batch 32. `e2e FPS` = 1 / (detector + ReID on that frame's detections + "
-                 f"association). The detector alone takes {speed['detector_s_per_frame']:.2f} s/frame on this CPU, "
-                 "so absolute FPS is CPU-bound; compare the ReID models relative to each other. "
-                 "Association-only FPS is in `results.csv`.\n")
-        L.append("| ReID model | ms/crop bs1 | ms/crop bs8 | ms/crop bs32 | crops/frame | ReID ms/frame |")
-        L.append("|---|---:|---:|---:|---:|---:|")
-        for k, v in speed["reid"].items():
-            L.append(f"| `{k}` | {v['ms_per_crop_bs1']:.1f} | {v['ms_per_crop_bs8']:.1f} | {v['ms_per_crop_bs32']:.1f} | "
-                     f"{v['crops_per_frame']:.1f} | {v['ms_per_frame_real']:.0f} |")
+                 f"{speed['sequence']}, device {device}, {speed['threads']} CPU threads): `ReID ms/crop` = model "
+                 "forward time per person crop at batch 32. `e2e FPS` = 1 / (detector + ReID on that frame's "
+                 f"detections + association). The detector alone takes {speed['detector_s_per_frame']:.2f} s/frame "
+                 f"on this {bound}, which limits absolute FPS; compare the ReID models relative to each other. "
+                 f"Association-only FPS is in `results.csv`.{fallback} `-` = not measured. GPU figures cover every "
+                 "process on the GPU.\n")
+        L.append("| ReID model | ms/crop bs1 | ms/crop bs8 | ms/crop bs32 | crops/frame | ReID ms/frame "
+                 "| GPU util mean % | peak VRAM MB |")
+        L.append("|---|" + "---:|" * 7)
+        for k in dict.fromkeys([*cfg["reid_models"], *speed["reid"]]):
+            v = speed["reid"].get(k, {})
+            L.append(f"| `{k}` | {_num(v, 'ms_per_crop_bs1', '.1f')} | {_num(v, 'ms_per_crop_bs8', '.1f')} | "
+                     f"{_num(v, 'ms_per_crop_bs32', '.1f')} | {_num(v, 'crops_per_frame', '.1f')} | "
+                     f"{_num(v, 'ms_per_frame_real', '.0f')} | {_gpu_cells(v.get('gpu'))} |")
         L.append("")
     else:
         L.append("**Speed columns**: `ReID ms/crop` = model forward time per crop during the pipeline run "
-                 "(onnxruntime, CPU; may include contention). `e2e FPS` = frames / (detector + ReID + association). "
-                 "Run `scripts/benchmark_speed.py` for clean numbers.\n")
+                 f"(device {device}; may include contention). `e2e FPS` = frames / (detector + ReID + association). "
+                 "`-` = not measured. Run `scripts/benchmark_speed.py` for clean numbers. GPU figures cover every "
+                 "process on the GPU.\n")
+        L.append("| ReID model | GPU util mean % | peak VRAM MB |")
+        L.append("|---|---:|---:|")
+        for k in cfg["reid_models"]:
+            L.append(f"| `{k}` | {_gpu_cells(reid_stats.get(k, {}).get('gpu'))} |")
+        L.append("")
     L.append("## ReID models\n")
     L.append("| key | model | embedding dim | crops embedded |")
     L.append("|---|---|---:|---:|")

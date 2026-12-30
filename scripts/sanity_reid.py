@@ -5,16 +5,16 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from reidbench.config import load_config  # noqa: E402
 from reidbench.data import load_sequences  # noqa: E402
 from reidbench.reid.backends import build_embedder  # noqa: E402
 
 
 def gt_boxes(seq, fid):
-    g = np.loadtxt(seq.root / "gt" / "gt.txt", delimiter=",")
+    g = np.loadtxt(seq.root / "gt" / "gt.txt", delimiter=",", ndmin=2)
     g = g[(g[:, 0] == fid) & (g[:, 6] == 1) & (g[:, 7] == 1) & (g[:, 8] >= 0.6)]
     b = g[:, 2:6].copy()
     b[:, 2:] += b[:, :2]
@@ -23,22 +23,25 @@ def gt_boxes(seq, fid):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default=str(ROOT / "configs/benchmark.yaml"))
+    ap.add_argument("--config", help="default: $REIDBENCH_CONFIG or configs/benchmark.yaml")
+    ap.add_argument("--device", choices=["auto", "cuda", "cpu"], help="default: the config's device")
     ap.add_argument("--models", nargs="*")
     ap.add_argument("--gap", type=int, default=15)
     ap.add_argument("--runtime", default=None)
     a = ap.parse_args()
-    cfg = yaml.safe_load(open(a.config))
+    cfg = load_config(a.config)
     seqs = load_sequences(ROOT / cfg["dataset"]["split_dir"])
     for name, spec in cfg["reid_models"].items():
         if a.models and name not in a.models:
             continue
         if a.runtime and spec["backend"] != "onnx":
             spec = {**spec, "runtime": a.runtime}
-        emb = build_embedder(spec, threads=cfg.get("threads"), name=name)
+        emb = build_embedder(spec, threads=cfg.get("threads"), name=name, device=a.device or cfg["device"])
         hits = tot = 0
         same, diff = [], []
         for s in seqs:
+            if not s.frames or not (s.root / "gt" / "gt.txt").is_file():
+                continue
             f1 = 1
             ids1, b1 = gt_boxes(s, f1)
             ids2, b2 = gt_boxes(s, f1 + a.gap)
@@ -54,6 +57,9 @@ def main():
             m = i1[:, None] == i2[None, :]
             same += list(sim[m])
             diff += list(sim[~m])
+        if not tot:
+            print(f"{name:28s} no identities found in two frames {a.gap} apart (needs images and GT)", flush=True)
+            continue
         print(f"{name:28s} rank-1 {hits / tot:.3f} ({tot} ids)  cos same {np.mean(same):.3f}  diff {np.mean(diff):.3f}"
               f"  dim {emb.dim}", flush=True)
 
