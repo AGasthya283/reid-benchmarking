@@ -53,8 +53,38 @@ held fixed:
    (`configs/benchmark.yaml`). The same output filter is applied to all of them (box area > 100,
    w/h <= 1.6, the ByteTrack/TrackTrack MOT17 convention). **No offline post-processing**
    (no interpolation / GBI / AFLink), so these are online results.
-5. **Evaluation** with the official TrackEval (HOTA, CLEAR, Identity), pedestrian class, standard
-   MOT17 preprocessing (distractor classes removed).
+5. **Evaluation** with the metrics defined in [`reidbench/metrics`](reidbench/metrics/__init__.py)
+   (see [Metrics](#metrics)), pedestrian class, standard MOT17 preprocessing (distractor classes
+   removed). The published results above were scored with TrackEval, before these metrics were added.
+
+### Metrics
+
+All metrics are implemented in this repository with NumPy and SciPy only. The vendored TrackEval is
+kept as a cross-check: `tests/test_metrics.py` compares every value of both implementations on
+simulated scenes with the MOT15, MOT16, MOT17 and MOT20 rules.
+
+| Metric | Definition | Better |
+|---|---|---|
+| MOTA | 1 - (FN + FP + IDSW) / GT boxes | higher |
+| MOTP | mean IoU of the matched boxes (the MOTChallenge form, not a distance) | higher |
+| IDSW | times a ground-truth person is matched to a different track ID than the last time | lower |
+| IDP | IDTP / (IDTP + IDFP) | higher |
+| IDR | IDTP / (IDTP + IDFN) | higher |
+| IDF1 | 2 IDTP / (2 IDTP + IDFP + IDFN) | higher |
+| HOTA | mean over 19 IoU thresholds (0.05 to 0.95) of sqrt(DetA x AssA) | higher |
+
+MOTA, MOTP and IDSW match boxes frame by frame at IoU >= 0.5. IDP, IDR and IDF1 match whole
+trajectories one to one. **For comparing ReID models, look at IDF1, AssA and IDSW first**: MOTA and
+MOTP mostly reflect the detector. The published results
+do not include MOTP, IDP and IDR yet; they show as `-` or are hidden until the benchmark is run again.
+Also reported: DetA, AssA, LocA, TP, FP, FN, MT, PT, ML and Frag.
+
+To score the output of any tracker (one MOT-format `<sequence>.txt` per sequence; the images are
+optional):
+
+```bash
+python scripts/evaluate_tracks.py --gt data/MOT17-50/train --tracks path/to/results
+```
 
 ### Dataset: MOT17-50
 
@@ -70,7 +100,8 @@ not reachable from the machine the benchmark was built on. Caveats:
   still apples-to-apples because every run sees identical detections.
 
 To use full MOT17: put it in MOT layout under `data/` and change
-`dataset.split_dir` in the config.
+`dataset.split_dir` in the config. For MOT15, MOT16 or MOT20 also set `dataset.benchmark`, which
+selects the evaluation rules.
 
 ## Quick start
 
@@ -79,7 +110,7 @@ git clone <this repo> ~/RnD/reid-benchmarking && cd ~/RnD/reid-benchmarking
 pip install -r requirements.txt
 bash scripts/setup.sh                 # pinned third-party ReID code, weights, MOT17-50 (sha256-checked)
 python scripts/run_detection.py       # stage 1, cached in cache/dets/      (~30 min on 4 CPU cores)
-python scripts/run_benchmark.py       # GMC -> embeddings -> tracking -> TrackEval -> RESULTS.md
+python scripts/run_benchmark.py       # GMC -> embeddings -> tracking -> evaluation -> RESULTS.md
 python scripts/benchmark_speed.py     # isolated speed numbers -> speed.json (then re-run --stages report)
 python scripts/sanity_reid.py         # GT-crop sanity check of every ReID model (rank-1 across 15 frames)
 ```
@@ -105,10 +136,10 @@ with environment variables instead of editing the file:
 
 | Page | What it does |
 |---|---|
-| **Leaderboard** | all tracker x ReID runs (TrackEval HOTA / AssA / IDF1 / IDSW / MOTA), grouped bar chart, per-sequence heat-table, isolated speed numbers |
+| **Leaderboard** | all tracker x ReID runs (HOTA / AssA / IDF1 / IDP / IDR / IDSW / MOTA / MOTP), grouped bar chart, per-sequence heat-table, isolated speed numbers |
 | **Video viewer** | two runs side by side on a sequence: frame scrubber or rendered MP4, ID colours + trails, optional GT boxes, ID switches vs GT flagged in red |
 | **Live replay** | a sequence streamed as a simulated camera feed (real-time, 0.25-4x or max speed) and tracked online frame by frame from the benchmark caches; live counters for active tracks, identities and association latency |
-| **Test bench** | pick tracker + ReID + sequences, move the hyper-parameter sliders, *Run & evaluate*: re-tracks from the caches and scores with TrackEval in seconds, with deltas against the benchmark defaults; download the parameters as YAML |
+| **Test bench** | pick tracker + ReID + sequences, move the hyper-parameter sliders, *Run & evaluate*: re-tracks from the caches and scores them in seconds, with deltas against the benchmark defaults; download the parameters as YAML |
 | **Test videos** | the full live chain (detector -> ReID -> GMC -> tracker) on a simulated test video or an uploaded clip, with per-stage latency, and downloadable annotated MP4 + MOT-format tracks. `yolo26n` is available for a ~10x faster CPU detector |
 
 | Video viewer | Live replay |
@@ -127,16 +158,17 @@ Annotated result videos for the benchmark runs can also be rendered offline:
 ```
 configs/benchmark.yaml        dataset, detector, ReID models, tracker hyper-parameters
 reidbench/
-  data.py                     MOT sequence loading, TrackEval GT folder
+  data.py                     MOT sequence loading, evaluation GT folder
   detect.py                   stage 1 (detections, two NMS sets)
   gmc.py                      sparse-optical-flow camera-motion compensation
   reid/backends.py            ReID backends: onnx | torchreid | fastreid (+ ONNX export & parity check)
   runners.py                  feeds cached inputs to each tracker, uniform output filter
-  evaluate.py / report.py     TrackEval wrapper, RESULTS.md / CSV generation
+  metrics/                    MOTA, MOTP, IDSW, IDP, IDR, IDF1, HOTA
+  evaluate.py / report.py     scoring of tracker outputs, RESULTS.md / CSV generation
   trackers/deepocsort/        vendored Deep OC-SORT   (MIT)  - see "Tracker changes"
   trackers/tracktrack/        vendored TrackTrack     (MIT)
   trackers/fasttracker/       vendored FastTracker    (MIT)
-  third_party/trackeval/      vendored TrackEval      (MIT)
+  third_party/trackeval/      vendored TrackEval      (MIT), cross-check only
   online.py / viz.py          frame-by-frame tracking (live/replay) and drawing / H.264 video rendering
 app/streamlit_app.py          testing platform
 scripts/                      setup, detection, pipeline, speed, sanity, videos, yolo26n-reid export
@@ -203,7 +235,7 @@ The keys below point to them.
 |---|---|
 | Trackers | `maggiolino2023deepocsort`, `shim2025tracktrack`, `hashempoor2025fasttracker` |
 | Methods the trackers build on | `aharon2022botsort` (camera motion, ReID fusion), `zhang2021bytetrack` (output filter) |
-| Evaluation | `luiten2021hota`, `luiten2020trackeval` |
+| Evaluation | `bernardin2008clearmot`, `luiten2021hota`, `luiten2020trackeval` |
 | ReID models | `zhou2019osnet`, `zhou2019torchreid`, `he2023fastreid` |
 | Detectors | `jocher2026yolo26`; `ge2021yolox` (mentioned for comparison only) |
 | Checkpoints | `ckpt_osnet_msmt17`, `ckpt_fastreid_sbs_msmt17`, `ckpt_yolo26` |
@@ -216,6 +248,7 @@ research and education only.
 | Dataset | Used for | Key | Terms |
 |---|---|---|---|
 | MOT17 | benchmark sequences and ground truth | `milan2016mot16`; `brostrom2023boxmot` (MOT17-50 archive) | CC BY-NC-SA 3.0, non-commercial |
+| MOT15, MOT20 | evaluation rules only, no data used yet | `lealtaixe2015mot15`, `dendorfer2020mot20` | CC BY-NC-SA 3.0, non-commercial |
 | MSMT17 | training data of the OSNet and FastReID weights | `wei2018msmt17` | scientific research only, no commercial use, no redistribution |
 | COCO | training data of the YOLO26 detectors | `lin2014coco` | annotations CC BY 4.0; images follow the Flickr terms of use |
 | ImageNet | training data of the YOLO26n-cls stand-in | `russakovsky2015imagenet` | not confirmed from the official site; used here for non-commercial research and education only |

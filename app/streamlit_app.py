@@ -3,7 +3,7 @@
     streamlit run app/streamlit_app.py
 
 Pages
-  Leaderboard   benchmark results (TrackEval) for every tracker x ReID run, speed, per-sequence view
+  Leaderboard   benchmark results for every tracker x ReID run, speed, per-sequence view
   Video viewer  side-by-side playback of two runs on a sequence (ID colours, trails, ID switches vs GT)
   Live replay   a MOT17 sequence streamed as a simulated camera feed, tracked online frame by frame
   Test bench    change tracker hyper-parameters / ReID model, re-run on chosen sequences, get
@@ -129,7 +129,7 @@ def reid_options(include_none=True):
 def page_leaderboard():
     st.title("Leaderboard")
     st.caption(f"{CFG['dataset']['name']} (MOT17 train, 7 sequences, first 50% of frames) · detector "
-               f"`{DET}` · TrackEval, pedestrian class · online results (no interpolation)")
+               f"`{DET}` · pedestrian class · online results (no interpolation)")
     m = metrics()
     if not m:
         st.info("No `metrics.json` yet - the benchmark is still running "
@@ -140,7 +140,7 @@ def page_leaderboard():
         tr, reid = tag.split("__", 1)
         c = per["COMBINED_SEQ"]
         rows.append({"Tracker": TRACKER_NAMES.get(tr, tr), "ReID": reid, **{k: c[k] for k in
-                     ["HOTA", "AssA", "IDF1", "IDSW", "DetA", "MOTA", "FP", "FN"]}})
+                     ["HOTA", "AssA", "IDF1", "IDP", "IDR", "IDSW", "DetA", "MOTA", "MOTP", "FP", "FN"] if k in c}})
     df = pd.DataFrame(rows)
     sp = speed()
     if sp:
@@ -161,7 +161,7 @@ def page_leaderboard():
 
     import altair as alt
 
-    metric = st.segmented_control("Metric", ["HOTA", "AssA", "IDF1", "IDSW", "MOTA"], default="HOTA")
+    metric = st.segmented_control("Metric", [k for k in ["HOTA", "AssA", "IDF1", "IDP", "IDR", "IDSW", "MOTA", "MOTP"] if k in df], default="HOTA")
     order = [k for k in reid_options() if k in set(df["ReID"])]
     chart = (alt.Chart(df).mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4, size=18)
              .encode(x=alt.X("ReID:N", sort=order, title=None, axis=alt.Axis(labels=False, ticks=False)),
@@ -179,7 +179,7 @@ def page_leaderboard():
     st.subheader("All runs")
     st.dataframe(df.sort_values(["Tracker", "HOTA"], ascending=[True, False]), hide_index=True,
                  column_config={k: st.column_config.NumberColumn(format="%.2f") for k in
-                                ["HOTA", "AssA", "IDF1", "DetA", "MOTA", "ReID ms/crop"]})
+                                ["HOTA", "AssA", "IDF1", "IDP", "IDR", "DetA", "MOTA", "MOTP", "ReID ms/crop"]})
 
     st.subheader("Per sequence")
     seq_rows = []
@@ -246,7 +246,7 @@ def page_viewer():
         tr = run_tracks(t, seq)
         runs[t] = (by_frame(tr), id_switch_frames(tr, gt), len(np.unique(tr[:, 1])) if len(tr) else 0)
     st.caption("Red boxes = display-time ID switch vs GT (the GT identity under the box was last covered by "
-               "another track id). Official IDSW counts come from TrackEval.")
+               "another track id). The benchmark IDSW counts come from `reidbench/metrics`.")
     if mode == "Scrub frames":
         f = st.slider("Frame", 1, s.length, 1)
         cols = st.columns(2)
@@ -345,7 +345,7 @@ PARAM_SPECS = {  # (min, max, step) for the sliders; anything else in the config
 
 
 def evaluate_rows(results: dict, seq_names: list) -> dict:
-    """results: {seq: [mot lines]} -> TrackEval summary per seq + combined."""
+    """results: {seq: [mot lines]} -> metrics per seq + combined."""
     from reidbench.evaluate import evaluate
 
     work = Path(tempfile.mkdtemp(prefix="bench_", dir=ROOT / "cache"))
@@ -356,7 +356,8 @@ def evaluate_rows(results: dict, seq_names: list) -> dict:
         d.mkdir(parents=True)
         for s, rows in results.items():
             (d / f"{s}.txt").write_text("\n".join(rows) + ("\n" if rows else ""))
-        return evaluate(work / "gt", seqmap, work / "trk", ["bench"], threads=1)["bench"]
+        return evaluate(work / "gt", seqmap, work / "trk", ["bench"], threads=1,
+                        benchmark=CFG["dataset"].get("benchmark", "MOT17"))["bench"]
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -406,7 +407,7 @@ def page_bench():
             res[sname], secs, frames = rows, secs + t, frames + s.length
         return res, frames / max(secs, 1e-9)
 
-    with st.spinner("Tracking + TrackEval ..."):
+    with st.spinner("Tracking + evaluation ..."):
         res_new, fps_new = run(params)
         m_new = evaluate_rows(res_new, seq_sel)
         if changed:
@@ -414,8 +415,8 @@ def page_bench():
             m_def = evaluate_rows(res_def, seq_sel)
         else:
             m_def = m_new
-    keys = ["HOTA", "AssA", "IDF1", "IDSW", "DetA", "MOTA"]
-    cols = st.columns(len(keys))
+    keys = ["HOTA", "AssA", "IDF1", "IDP", "IDR", "IDSW", "DetA", "MOTA", "MOTP"]
+    cols = st.columns(5) + st.columns(5)
     for col, k in zip(cols, keys):
         n, d = m_new["COMBINED_SEQ"][k], m_def["COMBINED_SEQ"][k]
         delta = n - d
