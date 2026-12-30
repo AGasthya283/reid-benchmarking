@@ -1,0 +1,185 @@
+% Papers, datasets and checkpoints used by this project.
+% Details come from arXiv, Crossref and the official project pages.
+
+% ---------------------------------------------------------------- trackers
+@inproceedings{maggiolino2023deepocsort,
+  author    = {Maggiolino, Gerard and Ahmad, Adnan and Cao, Jinkun and Kitani, Kris},
+  title     = {{Deep OC-SORT}: Multi-Pedestrian Tracking by Adaptive Re-Identification},
+  booktitle = {IEEE International Conference on Image Processing (ICIP)},
+  pages     = {3025--3029},
+  year      = {2023},
+  doi       = {10.1109/ICIP49359.2023.10222576},
+  note      = {Code licence: MIT}
+}
+
+@inproceedings{shim2025tracktrack,
+  author    = {Shim, Kyujin and Ko, Kangwook and Yang, Yujin and Kim, Changick},
+  title     = {Focusing on Tracks for Online Multi-Object Tracking},
+  booktitle = {IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages     = {11687--11696},
+  year      = {2025},
+  doi       = {10.1109/CVPR52734.2025.01091},
+  note      = {Code licence: MIT}
+}
+
+@misc{hashempoor2025fasttracker,
+  author        = {Hashempoor, Hamidreza and Hwang, Yu Dong},
+  title         = {{FastTracker}: Real-Time and Accurate Visual Tracking},
+  year          = {2025},
+  eprint        = {2508.14370},
+  archivePrefix = {arXiv},
+  note          = {Code licence: MIT}
+}
+
+@misc{aharon2022botsort,
+  author        = {Aharon, Nir and Orfaig, Roy and Bobrovsky, Ben-Zion},
+  title         = {{BoT-SORT}: Robust Associations Multi-Pedestrian Tracking},
+  year          = {2022},
+  eprint        = {2206.14651},
+  archivePrefix = {arXiv}
+}
+
+@misc{zhang2021bytetrack,
+  author        = {Zhang, Yifu and Sun, Peize and Jiang, Yi and Yu, Dongdong and Weng, Fucheng and Yuan, Zehuan and Luo, Ping and Liu, Wenyu and Wang, Xinggang},
+  title         = {{ByteTrack}: Multi-Object Tracking by Associating Every Detection Box},
+  year          = {2021},
+  eprint        = {2110.06864},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------- evaluation
+@article{luiten2021hota,
+  author  = {Luiten, Jonathon and Osep, Aljosa and Dendorfer, Patrick and Torr, Philip and Geiger, Andreas and Leal-Taix{\'e}, Laura and Leibe, Bastian},
+  title   = {{HOTA}: A Higher Order Metric for Evaluating Multi-Object Tracking},
+  journal = {International Journal of Computer Vision},
+  volume  = {129},
+  number  = {2},
+  pages   = {548--578},
+  year    = {2021},
+  doi     = {10.1007/s11263-020-01375-2}
+}
+
+@misc{luiten2020trackeval,
+  author       = {Luiten, Jonathon and Hoffhues, Arne},
+  title        = {{TrackEval}},
+  year         = {2020},
+  howpublished = {\url{https://github.com/JonathonLuiten/TrackEval}},
+  note         = {Commit 12c8791. Licence: MIT}
+}
+
+% ---------------------------------------------------------------- models
+@inproceedings{zhou2019osnet,
+  author    = {Zhou, Kaiyang and Yang, Yongxin and Cavallaro, Andrea and Xiang, Tao},
+  title     = {Omni-Scale Feature Learning for Person Re-Identification},
+  booktitle = {IEEE/CVF International Conference on Computer Vision (ICCV)},
+  pages     = {3701--3711},
+  year      = {2019},
+  doi       = {10.1109/ICCV.2019.00380}
+}
+
+@misc{zhou2019torchreid,
+  author        = {Zhou, Kaiyang and Xiang, Tao},
+  title         = {Torchreid: A Library for Deep Learning Person Re-Identification in Pytorch},
+  year          = {2019},
+  eprint        = {1910.10093},
+  archivePrefix = {arXiv},
+  note          = {Code licence: MIT}
+}
+
+@inproceedings{he2023fastreid,
+  author    = {He, Lingxiao and Liao, Xingyu and Liu, Wu and Liu, Xinchen and Cheng, Peng and Mei, Tao},
+  title     = {{FastReID}: A Pytorch Toolbox for General Instance Re-identification},
+  booktitle = {Proceedings of the 31st ACM International Conference on Multimedia},
+  pages     = {9664--9667},
+  year      = {2023},
+  doi       = {10.1145/3581783.3613460},
+  note      = {Code licence: Apache-2.0}
+}
+
+@misc{jocher2026yolo26,
+  author        = {Jocher, Glenn and Qiu, Jing and Liu, Mengyu and Lyu, Shuai and Akyon, Fatih Cagatay and Kalfaoglu, Muhammet Esat},
+  title         = {{Ultralytics YOLO26}: Unified Real-Time End-to-End Vision Models},
+  year          = {2026},
+  eprint        = {2606.03748},
+  archivePrefix = {arXiv},
+  note          = {Code and weights licence: AGPL-3.0}
+}
+
+@misc{ge2021yolox,
+  author        = {Ge, Zheng and Liu, Songtao and Wang, Feng and Li, Zeming and Sun, Jian},
+  title         = {{YOLOX}: Exceeding {YOLO} Series in 2021},
+  year          = {2021},
+  eprint        = {2107.08430},
+  archivePrefix = {arXiv}
+}
+
+% ---------------------------------------------------------------- checkpoints
+@misc{ckpt_osnet_msmt17,
+  author = {Zhou, Kaiyang and Xiang, Tao},
+  title  = {{OSNet} x1.0 trained on {MSMT17}},
+  year   = {2019},
+  note   = {File osnet\_x1\_0\_msmt17.pth, Torchreid model zoo. Licence not specified for the weights (code: MIT); used here for non-commercial research and education only}
+}
+
+@misc{ckpt_fastreid_sbs_msmt17,
+  author = {He, Lingxiao and Liao, Xingyu and Liu, Wu and Liu, Xinchen and Cheng, Peng and Mei, Tao},
+  title  = {{SBS} ({R50-ibn}) trained on {MSMT17}},
+  year   = {2020},
+  note   = {File msmt\_sbs\_R50-ibn.pth, FastReID v0.1.1 model zoo. Licence not specified for the weights (code: Apache-2.0); used here for non-commercial research and education only}
+}
+
+@misc{ckpt_yolo26,
+  author = {{Ultralytics}},
+  title  = {{YOLO26} pretrained weights},
+  year   = {2026},
+  note   = {Files yolo26l.pt, yolo26n.pt and yolo26n-cls.pt, assets release v8.4.0. Licence: AGPL-3.0}
+}
+
+% ---------------------------------------------------------------- datasets
+@misc{milan2016mot16,
+  author        = {Milan, Anton and Leal-Taix{\'e}, Laura and Reid, Ian and Roth, Stefan and Schindler, Konrad},
+  title         = {{MOT16}: A Benchmark for Multi-Object Tracking},
+  year          = {2016},
+  eprint        = {1603.00831},
+  archivePrefix = {arXiv},
+  note          = {Reference for the MOT17 dataset. Dataset licence: CC BY-NC-SA 3.0, non-commercial}
+}
+
+@misc{brostrom2023boxmot,
+  author       = {Brostr{\"o}m, Mikel},
+  title        = {{BoxMOT}: pluggable state-of-the-art multi-object tracking modules},
+  year         = {2023},
+  howpublished = {\url{https://github.com/mikel-brostrom/boxmot}},
+  note         = {Source of the MOT17-50 archive, release v10.0.83. Code licence: AGPL-3.0; the MOT17 images keep CC BY-NC-SA 3.0}
+}
+
+@inproceedings{wei2018msmt17,
+  author    = {Wei, Longhui and Zhang, Shiliang and Gao, Wen and Tian, Qi},
+  title     = {Person Transfer {GAN} to Bridge Domain Gap for Person Re-Identification},
+  booktitle = {IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages     = {79--88},
+  year      = {2018},
+  doi       = {10.1109/CVPR.2018.00016},
+  note      = {Reference for the MSMT17 dataset. Dataset terms: release agreement, scientific research only, no commercial use, no redistribution}
+}
+
+@misc{lin2014coco,
+  author        = {Lin, Tsung-Yi and Maire, Michael and Belongie, Serge and Bourdev, Lubomir and Girshick, Ross and Hays, James and Perona, Pietro and Ramanan, Deva and Zitnick, C. Lawrence and Doll{\'a}r, Piotr},
+  title         = {{Microsoft COCO}: Common Objects in Context},
+  year          = {2014},
+  eprint        = {1405.0312},
+  archivePrefix = {arXiv},
+  note          = {Dataset licence: annotations CC BY 4.0; images follow the Flickr terms of use}
+}
+
+@article{russakovsky2015imagenet,
+  author  = {Russakovsky, Olga and Deng, Jia and Su, Hao and Krause, Jonathan and Satheesh, Sanjeev and Ma, Sean and Huang, Zhiheng and Karpathy, Andrej and Khosla, Aditya and Bernstein, Michael and Berg, Alexander C. and Fei-Fei, Li},
+  title   = {{ImageNet} Large Scale Visual Recognition Challenge},
+  journal = {International Journal of Computer Vision},
+  volume  = {115},
+  number  = {3},
+  pages   = {211--252},
+  year    = {2015},
+  doi     = {10.1007/s11263-015-0816-y},
+  note    = {Dataset licence not confirmed from the official site; used here for non-commercial research and education only}
+}
