@@ -5,8 +5,9 @@ pyyaml
 lap
 filterpy
 onnx
-onnxruntime>=1.18
-torch>=2.2
+onnxruntime-gpu>=1.21; platform_system != "Darwin"  # also runs on the CPU; don't install next to onnxruntime
+onnxruntime>=1.21; platform_system == "Darwin"
+torch>=2.2            # older GPUs need a matching CUDA build, see README "GPU"
 torchvision>=0.17
 ultralytics>=8.4      # YOLO26 detector + yolo26n-cls for the ReID stand-in
 yacs                  # fast-reid config system
