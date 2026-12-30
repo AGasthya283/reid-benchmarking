@@ -16,10 +16,11 @@ class Sequence:
     fps: float
     width: int
     height: int
+    ini_length: int = 0  # seqLength, only used when the images are not there
 
     @property
     def length(self) -> int:
-        return len(self.frames)
+        return len(self.frames) or self.ini_length
 
     def image(self, frame_id: int):
         return cv2.imread(str(self.frames[frame_id - 1]))
@@ -32,12 +33,13 @@ def load_sequences(split_dir: str | Path, names: list[str] | None = None) -> lis
         if names and d.name not in names:
             continue
         ini = configparser.ConfigParser()
-        ini.read(d / "seqinfo.ini")
+        if not ini.read(d / "seqinfo.ini"):  # not a sequence, e.g. a seqmaps folder
+            continue
         info = ini["Sequence"]
         img_dir = d / info.get("imDir", "img1")
         frames = sorted(img_dir.glob("*" + info.get("imExt", ".jpg")))
         seqs.append(Sequence(d.name, d, frames, float(info.get("frameRate", 30)),
-                             int(info["imWidth"]), int(info["imHeight"])))
+                             int(info["imWidth"]), int(info["imHeight"]), int(info.get("seqLength", 0))))
     return seqs
 
 

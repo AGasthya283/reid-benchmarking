@@ -7,7 +7,12 @@ import platform
 from pathlib import Path
 
 TRACKER_NAMES = {"deepocsort": "Deep OC-SORT", "tracktrack": "TrackTrack", "fasttracker": "FastTracker"}
-METRICS = ["HOTA", "AssA", "IDF1", "IDSW", "DetA", "MOTA", "FP", "FN"]
+METRICS = ["HOTA", "AssA", "IDF1", "IDP", "IDR", "IDSW", "DetA", "MOTA", "MOTP", "FP", "FN"]
+
+
+def _num(m: dict, key: str, fmt: str = ".2f") -> str:
+    """Results written before MOTP, IDP and IDR were reported do not have them."""
+    return "-" if m.get(key) is None else format(m[key], fmt)
 
 
 def _sum_json(paths, keys):
@@ -64,7 +69,7 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
             ms_crop = 1000 * rs["model_time_s"] / rs["crops"] if rs["crops"] else 0.0
             e2e = n_frames / (det_s + rs["model_time_s"] + trk_s)
         rows.append({
-            "tracker": tracker, "reid": reid, **{m: c[m] for m in METRICS},
+            "tracker": tracker, "reid": reid, **{m: c.get(m) for m in METRICS},
             "reid_ms_per_crop": ms_crop,
             "reid_dim": rs["dim"],
             "assoc_fps": n_frames / trk_s if trk_s else 0.0,
@@ -84,7 +89,7 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
         w.writerow(["tracker", "reid", "sequence", *METRICS])
         for r in rows:
             for seq, m in r["per_seq"].items():
-                w.writerow([r["tracker"], r["reid"], seq, *[round(m[k], 3) if isinstance(m[k], float) else m[k]
+                w.writerow([r["tracker"], r["reid"], seq, *[round(m[k], 3) if isinstance(m.get(k), float) else m.get(k)
                                                              for k in METRICS]])
 
     # Markdown
@@ -93,11 +98,11 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
     desc["none"] = "no appearance (tracker's motion-only configuration)"
     L = []
     L.append(f"# Results - {cfg['dataset']['name']}, detector `{det_name}`\n")
-    L.append(f"{len(seqs)} sequences, {n_frames} frames. Metrics from TrackEval (pedestrian class). "
+    L.append(f"{len(seqs)} sequences, {n_frames} frames. Metrics from `reidbench/metrics` (pedestrian class). "
              f"Hardware: {platform.processor() or platform.machine()}, {cfg.get('threads', 4)} CPU threads, no GPU.\n")
     L.append("## Main table\n")
-    L.append("| Tracker | ReID model | HOTA | AssA | IDF1 | IDSW | DetA | MOTA | ReID ms/crop | e2e FPS |")
-    L.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    L.append("| Tracker | ReID model | HOTA | AssA | IDF1 | IDP | IDR | IDSW | DetA | MOTA | MOTP | ReID ms/crop | e2e FPS |")
+    L.append("|---|---|" + "---:|" * 11)
     for tr in cfg["trackers"]:
         sub = [r for r in rows if r["tracker"] == tr]
         if not sub:
@@ -110,7 +115,8 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
             hota = f"**{r['HOTA']:.2f}**" if r["HOTA"] == best else f"{r['HOTA']:.2f}"
             ms = f"{r['reid_ms_per_crop']:.1f}" if r["reid_ms_per_crop"] else "-"
             L.append(f"| {TRACKER_NAMES.get(tr, tr)} | `{reid}` | {hota} | {r['AssA']:.2f} | {r['IDF1']:.2f} | "
-                     f"{r['IDSW']} | {r['DetA']:.2f} | {r['MOTA']:.2f} | {ms} | {r['e2e_fps']:.2f} |")
+                     f"{_num(r, 'IDP')} | {_num(r, 'IDR')} | {r['IDSW']} | {r['DetA']:.2f} | {r['MOTA']:.2f} | "
+                     f"{_num(r, 'MOTP')} | {ms} | {r['e2e_fps']:.2f} |")
     L.append("")
     L.append("Bold = best HOTA per tracker. DetA is (almost) constant per tracker because all runs share the "
              "same detections; differences between ReID models show up in AssA / IDF1 / IDSW.\n")

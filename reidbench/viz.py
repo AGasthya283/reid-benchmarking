@@ -52,7 +52,7 @@ def by_frame(a: np.ndarray) -> dict[int, np.ndarray]:
 def id_switch_frames(tracks: np.ndarray, gt: np.ndarray, iou_thr: float = 0.5) -> dict[int, set]:
     """Cheap per-frame ID-switch detector for display: greedily match tracks to GT by IoU each frame,
     and flag a track box when the GT identity it covers was last covered by a different track id.
-    (Display aid only; official IDSW comes from TrackEval.)"""
+    (Display aid only; the benchmark IDSW comes from reidbench/metrics.)"""
     tf, gf = by_frame(tracks), by_frame(gt)
     last: dict[int, int] = {}
     flags: dict[int, set] = {}

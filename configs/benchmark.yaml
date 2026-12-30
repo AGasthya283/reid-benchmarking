@@ -8,6 +8,7 @@ dataset:
   split_dir: data/MOT17-50/train
   sequences: null          # null = all
   eval_classes: [pedestrian]
+  benchmark: MOT17         # evaluation rules: MOT15 | MOT16 | MOT17 | MOT20
 
 detector:
   name: yolo26l_1280

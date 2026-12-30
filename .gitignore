@@ -10,3 +10,5 @@ __pycache__/
 /results/*/trackers/*/data/
 /results/*/gt/
 /results/*/videos/
+# local Python environment
+/.venv/
