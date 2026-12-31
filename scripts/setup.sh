@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fetch third-party ReID code (pinned), weights and the MOT17-50 dataset, and verify checksums.
 # Everything comes from GitHub, except the default ReID model (Hugging Face) and the vehicle one (OpenVINO).
-# KITTI and SeaDronesSee are not fetched: see scripts/prepare_dataset.py.
+# KITTI, TrafficMOT and SeaDronesSee are not fetched: see scripts/prepare_dataset.py.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
