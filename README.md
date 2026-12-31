@@ -138,6 +138,10 @@ Detection and ReID use an NVIDIA GPU when there is one (`device: auto` in the co
 and temperature are recorded for each model with `nvidia-smi` and shown in the report and the app. The
 numbers cover the whole GPU, so close other GPU programs before measuring.
 
+ONNX ReID models run on the GPU in batches of 8 (`batch_size` in the model's entry changes it). Smaller batches are
+padded, because onnxruntime tunes itself again for every new batch size. Loading a model includes that tuning,
+about 10 seconds on a GTX 1050 Ti.
+
 Recent PyTorch builds no longer support older cards such as the GTX 10 series. For those, install the
 CUDA 12.6 build before the other requirements:
 

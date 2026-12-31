@@ -38,6 +38,10 @@ THIRD_PARTY = ROOT / "third_party"
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
+# onnxruntime tunes its GPU convolutions again whenever the batch size changes, which can take seconds, and the
+# number of people changes in almost every frame. So on the GPU every batch is padded to one size.
+GPU_BATCH = 8
+
 
 def _resolve(p: str | os.PathLike) -> Path:
     p = Path(p)
@@ -108,6 +112,14 @@ def _features(out, n: int) -> np.ndarray:
     return f
 
 
+def _run_padded(sess, output, x, size):
+    """Run ``x`` padded with zeros to ``size`` images (None: as it is) and drop the padding again."""
+    n = len(x)
+    if size and n < size:
+        x = np.concatenate([x, np.zeros((size - n, *x.shape[1:]), np.float32)])
+    return sess.run([output] if output else None, {sess.get_inputs()[0].name: x})[0][:n]
+
+
 def _session(path, threads, device: str):
     """onnxruntime session on the requested device; returns (session, device really used)."""
     import onnxruntime as ort
@@ -140,7 +152,6 @@ class OnnxEmbedder(Embedder):
     def __init__(self, weights, input_hw=None, threads=None, output=None, device="auto", **kw):
         self.sess, used = _session(_resolve(weights), threads, device)
         inp = self.sess.get_inputs()[0]
-        self.inp_name = inp.name
         shape = inp.shape
         if len(shape) != 4:
             raise ValueError(f"model input has shape {shape}; expected NCHW images")
@@ -153,17 +164,16 @@ class OnnxEmbedder(Embedder):
         if output is not None and output not in names:
             raise ValueError(f"no output named {output!r}; the model has {names}")
         self.out_name = output or names[0]
-        self.static_batch = fixed[0]
+        self.fixed_batch = fixed[0] or (kw.get("batch_size", GPU_BATCH) if used == "cuda" else None)
         super().__init__(input_hw=input_hw, **kw)
         self.device = used
-        if self.static_batch:
-            self.batch_size = self.static_batch
+        if self.fixed_batch:
+            self.batch_size = self.fixed_batch
+        if used == "cuda":  # tune now, so that it is not counted as model time
+            self.forward(np.zeros((1, 3, self.h, self.w), np.float32))
 
     def forward(self, x):
-        n = len(x)
-        if self.static_batch and n < self.static_batch:  # pad a static-batch model
-            x = np.concatenate([x, np.zeros((self.static_batch - n, *x.shape[1:]), np.float32)])
-        return self.sess.run([self.out_name], {self.inp_name: x})[0][:n]
+        return _run_padded(self.sess, self.out_name, x, self.fixed_batch)
 
 
 # --------------------------------------------------------------------------------------------
@@ -187,7 +197,9 @@ class _TorchEmbedder(Embedder):
             torch.set_num_threads(int(threads))
         self.torch = torch
         self.runtime = runtime
+        self.fixed_batch = None
         super().__init__(**kw)
+        self.gpu_batch = kw.get("batch_size", GPU_BATCH)
         self.model = self.model.float().eval()
         if runtime == "onnx":
             self._init_onnx(onnx_path, threads, device)
@@ -221,7 +233,10 @@ class _TorchEmbedder(Embedder):
                                       input_names=["images"], output_names=["features"], opset_version=17,
                                       dynamo=False, dynamic_axes={"images": {0: "batch"}, "features": {0: "batch"}})
             self.sess, used = _session(target, threads, device)
-            b = _features(self.sess.run(None, {"images": probe})[0], len(probe))
+            if used == "cuda":
+                self.fixed_batch = self.batch_size = self.gpu_batch
+            b = np.concatenate([_features(self.forward(p), len(p)) for p in
+                                (probe[i:i + self.batch_size] for i in range(0, len(probe), self.batch_size))])
             cos = (a * b).sum(1) / (np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1) + 1e-12)
             if not cos.min() >= 0.9999:
                 raise ValueError(f"ONNX export parity check failed: min cosine {cos.min()}")
@@ -235,7 +250,7 @@ class _TorchEmbedder(Embedder):
 
     def forward(self, x):
         if self.runtime == "onnx":
-            return self.sess.run(None, {"images": x})[0]
+            return _run_padded(self.sess, None, x, self.fixed_batch)
         return self._torch_forward(x)
 
 
