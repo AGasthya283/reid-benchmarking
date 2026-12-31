@@ -23,7 +23,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from reidbench.cache import NO_REID, Cache, read_json  # noqa: E402
-from reidbench.config import load_config  # noqa: E402
+from reidbench.config import load_config, results_dir  # noqa: E402
 from reidbench.data import load_sequences  # noqa: E402
 from reidbench.detect import load_detector, load_dets  # noqa: E402
 from reidbench.gpu import GpuMonitor, cpu_name, resolve_device  # noqa: E402
@@ -101,6 +101,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", help="default: $REIDBENCH_CONFIG or configs/benchmark.yaml")
     ap.add_argument("--detector", metavar="NAME", help="default: 'detector' in the config")
+    ap.add_argument("--label", metavar="NAME", help="use the results folder of this name, so that other results of "
+                                                    "the same detector are kept")
     ap.add_argument("--device", choices=["auto", "cpu", "cuda"], help="default: 'device' in the config")
     ap.add_argument("--reid", nargs="+", metavar="NAME",
                     help="only these reid_models (default: all with a weights file; 'none' times the detector only)")
@@ -108,7 +110,7 @@ def main():
     ap.add_argument("--frames", type=int, default=30)
     a = ap.parse_args()
     try:
-        cfg = load_config(a.config, a.detector)
+        cfg = load_config(a.config, a.detector, a.label)
     except ValueError as e:
         ap.error(str(e))
     known = cfg["reid_models"]
@@ -179,7 +181,7 @@ def main():
         out["reid"][name] = r
         print(name, {k: round(v, 2) if isinstance(v, float) else v for k, v in r.items() if k != "gpu"}, flush=True)
 
-    p = ROOT / "results" / f"{cfg['dataset']['name']}__{cfg['detector']['name']}" / "speed.json"
+    p = results_dir(cfg, ROOT) / "speed.json"
     old = read_json(p)
     if all(k in old and old[k] == out[k] for k in CONDITIONS):
         kept = {n: r for n, r in old.get("reid", {}).items() if n not in models and still_valid(r, known.get(n))}

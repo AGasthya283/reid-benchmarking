@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from reidbench.config import load_config  # noqa: E402
+from reidbench.config import load_config, results_dir  # noqa: E402
 from reidbench.data import load_sequences  # noqa: E402
 from reidbench.viz import load_gt, load_mot, render_sequence_video  # noqa: E402
 
@@ -25,6 +25,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", help="default: env REIDBENCH_CONFIG, else configs/benchmark.yaml")
     ap.add_argument("--detector", metavar="NAME", help="default: 'detector' in the config")
+    ap.add_argument("--label", metavar="NAME", help="use the results folder of this name, so that other results of "
+                                                    "the same detector are kept")
     ap.add_argument("--raw", action="store_true")
     ap.add_argument("--tracked", action="store_true")
     ap.add_argument("--runs", nargs="*", help="tracker__reid tags (default: all evaluated runs)")
@@ -32,11 +34,11 @@ def main():
     ap.add_argument("--scale", type=float, default=0.5)
     a = ap.parse_args()
     try:
-        cfg = load_config(a.config, a.detector)
+        cfg = load_config(a.config, a.detector, a.label)
     except ValueError as e:
         ap.error(str(e))
     seqs = load_sequences(ROOT / cfg["dataset"]["split_dir"], a.seqs)
-    run_dir = ROOT / "results" / f"{cfg['dataset']['name']}__{cfg['detector']['name']}"
+    run_dir = results_dir(cfg, ROOT)
 
     if a.raw:
         for s in seqs:

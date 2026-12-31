@@ -201,6 +201,31 @@ class Pipeline(unittest.TestCase):
         subset = json.loads((self.run_dir.parent / "D__det__S1" / "metrics.json").read_text())
         self.assertEqual(set(subset["fasttracker__none"]), {"S1", "COMBINED_SEQ"})
 
+    def test_labelled_results_do_not_touch_the_others(self):
+        from reidbench.config import load_config, result_sets
+
+        make_dataset(self.root, "S2")
+        self.run_pipeline("--reid", "none")
+        before = {p: p.read_bytes() for p in self.run_dir.rglob("*") if p.is_file()}
+        self.run_pipeline("--reid", "none", "--label", "gpu", "--trackers", "fasttracker")
+        self.run_pipeline("--reid", "none", "--label", "gpu", "--seqs", "S1")
+        self.assertEqual({p: p.read_bytes() for p in self.run_dir.rglob("*") if p.is_file()}, before)
+        labelled = self.run_dir.with_name("D__det.gpu")
+        self.assertEqual(set(json.loads((labelled / "metrics.json").read_text())), {"fasttracker__none"})
+        self.assertTrue((labelled / "RESULTS.md").is_file())
+        self.assertTrue(self.run_dir.with_name("D__det.gpu__S1").is_dir())  # not a set of full results
+        self.run_dir.with_name("D__det.empty").mkdir()
+        sets = {"": self.run_dir, "gpu": labelled}
+        self.assertEqual(result_sets(load_config(self.cfg), self.root), sets)
+        self.assertEqual(list(result_sets(load_config(self.cfg, label="gpu"), self.root).items()), list(sets.items()))
+        (self.run_dir / "metrics.json").unlink()  # nothing to show yet, so not the first choice
+        self.assertEqual(list(result_sets(load_config(self.cfg), self.root)), ["gpu", ""])
+        self.run_dir.rename(self.run_dir.with_name("moved"))
+        self.assertEqual(result_sets(load_config(self.cfg), self.root), {"gpu": labelled})
+        for bad in ("a__b", "../x", "a.b", "", "main"):
+            with self.subTest(bad), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.run_pipeline("--label", bad)
+
     def test_replaced_checkpoint_loses_its_old_scores(self):
         self.add("colour")
         self.run_pipeline()
@@ -376,6 +401,9 @@ class Scripts(unittest.TestCase):
                         speed_run(*args)
                     self.assertIn(message, out.getvalue())
                 self.assertEqual(results.read_text(), before)
+                speed_run("--frames", "1", "--label", "gpu")
+                self.assertEqual(results.read_text(), before)
+                self.assertTrue((root / "results/D__det.gpu/speed.json").is_file())
                 speed_run("--frames", "2")
                 (root / "w.pt").write_bytes(b"replaced")
                 with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(out), \

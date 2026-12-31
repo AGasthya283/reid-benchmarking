@@ -263,9 +263,9 @@ class Register(Temp):
         for name in ("base", "listed"):
             with self.assertRaisesRegex(ValueError, "already defined"):
                 self.add(name, force=True)
-        with self.assertRaisesRegex(ValueError, "bad model name"):
+        with self.assertRaisesRegex(ValueError, "bad name"):
             self.add("../x")
-        with self.assertRaisesRegex(ValueError, "bad model name"):
+        with self.assertRaisesRegex(ValueError, "bad name"):
             self.add("-x")  # would read as an option in --detector -x
 
     def test_command_line(self):
@@ -368,6 +368,13 @@ class Detection(Temp):
                     sys, "argv", ["x", "--config", str(self.config), "--detector", "other", "--tracked"]):
             make_videos.main()
         self.assertEqual([c.kwargs["title"] for c in render.call_args_list], ["t__other"])
+
+        (self.tmp / "results" / "D__base").rename(self.tmp / "results" / "D__base.gpu")
+        with mock.patch.object(make_videos, "ROOT", self.tmp), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(make_videos, "render_sequence_video") as render, mock.patch.object(
+                    sys, "argv", ["x", "--config", str(self.config), "--label", "gpu", "--tracked"]):
+            make_videos.main()
+        self.assertEqual([c.args[1].parts[-4] for c in render.call_args_list], ["D__base.gpu"])
 
     def test_old_sidecar_and_absent_weights_stay_valid(self):
         self.detect()
