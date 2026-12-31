@@ -44,7 +44,8 @@ class References(unittest.TestCase):
 
     def test_datasets_and_checkpoints_state_their_terms(self):
         datasets = {"milan2016mot16", "wei2018msmt17", "lin2014coco", "russakovsky2015imagenet",
-                    "lealtaixe2015mot15", "dendorfer2020mot20"}
+                    "lealtaixe2015mot15", "dendorfer2020mot20", "geiger2012kitti", "varga2022seadronessee",
+                    "liu2018provid", "lou2019veriwild", "yang2015compcars", "tafazzoli2017vmmrdb"}
         for key, (_, fields) in entries().items():
             if key in datasets or key.startswith("ckpt_"):
                 with self.subTest(key=key):

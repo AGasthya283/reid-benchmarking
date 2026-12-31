@@ -1,10 +1,11 @@
 # reid-benchmarking
 
-A ready-made benchmark for **person re-identification (ReID) checkpoints inside multi-object
-trackers**. Upload a checkpoint or a person detector in the dashboard, or register it with one command, and
+A ready-made benchmark for **re-identification (ReID) checkpoints inside multi-object
+trackers**, for people, vehicles and ships. Upload a checkpoint or a detector in the dashboard, or register it with one command, and
 benchmark it in every tracker with MOTA, MOTP, HOTA, IDF1, IDP, IDR and ID switches
 ([how to](#benchmark-your-own-models)).
-The published results are on MOT17. All paths are relative to the repository root.
+The published results are on MOT17 (people); [vehicles and ships](#people-vehicles-and-ships) use KITTI and
+SeaDronesSee. All paths are relative to the repository root.
 
 The defaults are **YOLOv8 nano** as detector and **OSNet-AIN x1.0** (MSMT17) as ReID model
 ([results](#results-with-the-default-models)).
@@ -81,6 +82,36 @@ FPS was measured as above, here with about 40 people per frame.
 - **OSNet-AIN is on par with the ReID models of the main grid**: within 0.3 HOTA of the best one in every tracker. It
   saves 27 ID switches in FastTracker and 5 in Deep OC-SORT, compared with no ReID.
 
+### Ship tracking on SeaDronesSee
+
+14 validation videos (5,662 frames, 3840x2160), boats only, YOLOv8 nano trained on SeaDronesSee (960 px), NVIDIA
+GTX 1050 Ti. Full tables:
+[`results/SeaDronesSee-val__yolov8n_sdsmot_960/RESULTS.md`](results/SeaDronesSee-val__yolov8n_sdsmot_960/RESULTS.md).
+How the data and the detector were chosen is explained [below](#people-vehicles-and-ships).
+
+| Tracker | ReID | HOTA | MOTA | MOTP | IDF1 | IDP | IDR | IDSW | FPS |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Deep OC-SORT | none | 77.03 | 84.78 | 84.57 | 91.44 | 97.48 | 86.10 | 3 | 66.9 |
+| Deep OC-SORT | OSNet-AIN, people | 76.91 | 84.75 | 84.57 | 91.22 | 97.26 | 85.89 | 5 | 18.2 |
+| Deep OC-SORT | OSNet-AIN, vehicles | 77.00 | 84.75 | 84.57 | 91.37 | 97.44 | 86.02 | 5 | 14.8 |
+| TrackTrack | OSNet-AIN, people | 77.55 | 86.70 | 84.20 | 92.32 | 96.06 | 88.86 | 0 | 18.1 |
+| TrackTrack | OSNet-AIN, vehicles | **77.57** | 86.72 | 84.20 | 92.33 | 96.07 | 88.86 | 0 | 14.7 |
+| FastTracker | none | 76.07 | 84.58 | 83.79 | 91.04 | 96.17 | 86.42 | 3 | 69.2 |
+| FastTracker | OSNet-AIN, people | 76.00 | 84.39 | 83.79 | 90.95 | 95.97 | 86.42 | 3 | 18.3 |
+| FastTracker | OSNet-AIN, vehicles | 76.07 | 84.57 | 83.79 | 91.03 | 96.16 | 86.42 | 3 | 14.9 |
+
+FPS covers detector, ReID and association (not camera motion or reading the 4K images). Detector and ReID were timed on
+30 frames of SDS-01, with about 4 boats per frame; association is the average over all videos.
+
+- **ReID makes almost no difference here.** Within each tracker, HOTA changes by 0.12 at most. The videos show few boats
+  that seldom overlap, so motion alone keeps the ids apart: no run has more than 5 ID switches. Use harder footage to
+  compare ReID models for ships.
+- **The vehicle model is no real improvement over the person model** (at most 0.09 HOTA). Neither was trained on boats.
+- **Missed boats are the limit.** More than half of all misses come from SDS-06, where the detector finds two small,
+  distant boats only some of the time and never with high confidence (20 to 45 HOTA, against 56 to 98 in the other videos).
+- These scores are higher than they would be on new footage, because the detector was trained on earlier parts of the same
+  recordings.
+
 ## Protocol
 
 The point is to isolate the effect of the appearance model, so everything except the ReID model is
@@ -109,13 +140,14 @@ held fixed:
 
 All metrics are implemented in this repository with NumPy and SciPy only. The vendored TrackEval is
 kept as a cross-check: `tests/test_metrics.py` compares every value of both implementations on
-simulated scenes with the MOT15, MOT16, MOT17 and MOT20 rules.
+simulated scenes with the MOT15, MOT16, MOT17 and MOT20 rules. The KITTI rules were compared once with
+TrackEval's KITTI code, which is not vendored, on 25 simulated scenes: every value was equal.
 
 | Metric | Definition | Better |
 |---|---|---|
 | MOTA | 1 - (FN + FP + IDSW) / GT boxes | higher |
 | MOTP | mean IoU of the matched boxes (the MOTChallenge form, not a distance) | higher |
-| IDSW | times a ground-truth person is matched to a different track ID than the last time | lower |
+| IDSW | times a ground-truth object is matched to a different track ID than the last time | lower |
 | IDP | IDTP / (IDTP + IDFP) | higher |
 | IDR | IDTP / (IDTP + IDFN) | higher |
 | IDF1 | 2 IDTP / (2 IDTP + IDFP + IDFN) | higher |
@@ -150,6 +182,47 @@ not reachable from the machine the benchmark was built on. Caveats:
 To use full MOT17: put it in MOT layout under `data/` and change `dataset.name` and
 `dataset.split_dir` in the config. For MOT15, MOT16 or MOT20 also set `dataset.benchmark`, which
 selects the evaluation rules.
+
+### People, vehicles and ships
+
+Each dataset in `configs/benchmark.yaml` says which object is tracked. That decides the detector classes, the ReID
+models on offer and the scoring rules. Every dataset has its own cache and results folder.
+
+| `--dataset` | Object | Data | Scoring rules |
+|---|---|---|---|
+| `MOT17-50` (default) | people | see above | MOT17 |
+| `KITTI-train` | cars | KITTI Tracking, 21 training sequences, 10 frames per second | KITTI, class Car |
+| `SeaDronesSee-val` | boats | SeaDronesSee MOT, 14 of the 17 validation videos | our own, see below |
+
+These datasets are not downloaded by `setup.sh`. Get them from their official pages, then convert them. The images are
+linked, not copied, so keep the downloaded folder:
+
+```bash
+# KITTI: register on its site, then unpack the left colour images and the labels of the tracking benchmark
+python scripts/prepare_dataset.py kitti --source path/to/KITTI                 # holds training/image_02 and label_02
+# SeaDronesSee: the compressed multi-object tracking images and the annotations
+python scripts/prepare_dataset.py seadronessee --source path/to/SeaDronesSee   # holds annotations/ and Compressed/val
+
+python scripts/run_detection.py --dataset SeaDronesSee-val
+python scripts/run_benchmark.py --dataset SeaDronesSee-val \
+    --reid osnet_ain_x1_0_vehicle osnet_ain_x1_0_msmt17 none
+```
+
+* **KITTI:** as in the official rules, vans and cars that are cut off or almost hidden are neither rewarded nor
+  punished. Unmatched tracks are ignored when they are at most 25 pixels high or mostly inside a DontCare area. Labelled
+  frames without an image are left out.
+* **SeaDronesSee:** only boats are scored, with IoU >= 0.5 as in MOT17. The official challenge puts boats and people in
+  the water in one class, so these scores **cannot be compared with its leaderboard**.
+* **The default ship detector is `yolov8n_sdsmot_960`**, a YOLOv8 nano trained by the author of this repository on the
+  SeaDronesSee training videos (5 epochs, 960 px). Its weights are not distributed; without them, use another detector,
+  such as `--detector yolo26l_1280`. The validation videos are later parts of the same recordings, so **this detector does better here than it would on new footage**. The ReID models are still
+  compared fairly, because they all get the same detections.
+* **Three SeaDronesSee videos are left out:** SDS-00 has no boats and SDS-18 has one boat box in 1,205 frames. In SDS-21
+  the ground truth gives the same boats a new id every few frames (325 ids, 298 of them followed within two frames by a
+  new id on an overlapping box, IoU > 0.5), so even a perfect tracker would lose HOTA and IDF1 (IDF1 70 instead of 100).
+  SDS-04 has four such changes and is scored, which limits the best possible IDF1 there to about 91.
+* **The limit on box shape is off** for cars and boats: more than half of the boats are wider than the limit for people.
+* **Tracker settings are the MOT17 ones** for every dataset. They are not tuned for vehicles or ships.
 
 ## Quick start
 
@@ -209,7 +282,7 @@ with environment variables instead of editing the file:
 | `STREAMLIT_SERVER_ADDRESS` | `localhost` | address to listen on; use `0.0.0.0` only in a container or behind an authenticated proxy |
 | `STREAMLIT_SERVER_PORT` | `8501` | port to listen on |
 
-The detector chosen in the sidebar applies to every page. Pick `yolo26l_1280` to see the main published grid.
+The dataset (people, vehicles or ships) and the detector chosen in the sidebar apply to every page. Pick `yolo26l_1280` to see the main published grid.
 When a detector has several sets of results (`--label`), **Results** in the sidebar switches between them.
 Runs made with a model that was replaced since are hidden until the benchmark is run again.
 
@@ -228,8 +301,6 @@ Runs made with a model that was replaced since are hidden until the benchmark is
 | **Test bench** | **Test videos** |
 | ![bench](docs/screenshots/bench.png) | ![test videos](docs/screenshots/videos.png) |
 
-Example output: [`docs/demo_tracktrack_yolo26n_reid_MOT17-09.mp4`](docs/demo_tracktrack_yolo26n_reid_MOT17-09.mp4)
-
 Annotated result videos for the benchmark runs can also be rendered offline:
 `python scripts/make_videos.py --tracked [--runs tracktrack__osnet_x1_0_msmt17] [--seqs MOT17-04]`.
 
@@ -245,6 +316,7 @@ reidbench/
   cache.py                    where cached data is stored and whether it is still valid
   gpu.py                      device selection, GPU usage tracking
   data.py                     MOT sequence loading, evaluation GT folder
+  convert.py                  KITTI and SeaDronesSee to MOT layout
   detect.py                   stage 1 (detections, two NMS sets)
   gmc.py                      sparse-optical-flow camera-motion compensation
   reid/backends.py            ReID backends: onnx | torchscript | torchreid | fastreid | custom (+ ONNX export & parity check)
@@ -269,6 +341,7 @@ git-ignored and recreated by `scripts/setup.sh` and the pipeline.
 | key | code | weights | input | notes |
 |---|---|---|---|---|
 | `osnet_ain_x1_0_msmt17` (default) | onnxruntime | `osnet_ain_x1_0_msmt17.onnx`, a third-party ONNX export at a fixed revision (sha256 checked) | 256x128 | trained on MSMT17. The author's weights repository says MIT (2026); in 2022 the author wrote that the pre-trained models are for research purpose only |
+| `osnet_ain_x1_0_vehicle` (cars and boats only) | onnxruntime | `osnet_ain_x1_0_vehicle_reid.onnx`, OpenVINO Open Model Zoo `vehicle-reid-0001` (sha256 checked) | 208x208 | trained on road vehicles, so boats are new to it. The model is MIT, but its training data is for non-commercial use, and so is its use here |
 | `yolo26n_reid` | onnxruntime | `weights/yolo26n-reid.onnx` | 256x128 | stand-in, see below |
 | `osnet_x1_0_msmt17` | [KaiyangZhou/deep-person-reid](https://github.com/KaiyangZhou/deep-person-reid) @ f8cd150 | `osnet_x1_0_msmt17.pth` (torchreid model zoo) | 256x128 | official link is Google Drive; setup uses a byte-identical GitHub copy (sha256 checked; found identical in two independent repos; 1041-class MSMT17 head) |
 | `fastreid_sbs_r50ibn_msmt17` | [JDAI-CV/fast-reid](https://github.com/JDAI-CV/fast-reid) @ c9bc3ce | `msmt_sbs_R50-ibn.pth` (fast-reid v0.1.1 model zoo) | 384x128 | the zoo checkpoint uses the pre-refactor key `heads.bnneck.*`; fast-reid's own `Checkpointer` **silently skips it** (leaving a random BNNeck and cosine similarities of ~0.98 between everyone). We remap to `heads.bottleneck.0.*` and load strictly |
@@ -321,8 +394,8 @@ python scripts/run_benchmark.py --detector my_detector --reid my_model none   # 
 writes `configs/checkpoints/my_model.yaml`. Detections and camera motion are reused, so only the new model has
 to run. Leave out `--detector` to use the default one.
 
-**Detectors** can be Ultralytics `.pt` files or ONNX exports made with `nms=False`. The person class is found by
-name; give `--classes` when the file has no class names. ReID checkpoints can be:
+**Detectors** can be Ultralytics `.pt` files or ONNX exports made with `nms=False`. People, cars and boats are found by
+class name; give `--classes` (and `--object car` or `--object boat`) when the file has no such names. ReID checkpoints can be:
 
 | Checkpoint | Extra options |
 |---|---|
@@ -343,8 +416,9 @@ name; give `--classes` when the file has no class names. ReID checkpoints can be
   local paths.
 * **Speed comparisons:** PyTorch checkpoints run in PyTorch by default. Add `--runtime onnx` to time them on
   the same runtime as the models above.
-* **Other data:** any dataset in MOT layout works. Set `dataset.split_dir` and give it its own
-  `dataset.name`, or keep several configs and choose one with `--config` or `REIDBENCH_CONFIG`.
+* **Other data:** any dataset in MOT layout works. Add it under `datasets` in the config with its `split_dir`, `object`
+  (person, car or boat) and `benchmark` rules, and choose it with `--dataset`. The `GENERIC` rules use class 1 for the
+  object, 2 for boxes that do not count and 3 for areas to ignore.
 
 **New tracker:** add a runner in `reidbench/runners.py` (`step(std_dets, std_embs, loose_dets, loose_embs, warp)`
 -> list of `(id, x, y, w, h, score)`), its name in `TRACKER_NAMES`, and its parameters under `trackers`
@@ -362,7 +436,7 @@ The keys below point to them.
 | Evaluation | `bernardin2008clearmot`, `luiten2021hota`, `luiten2020trackeval` |
 | ReID models | `zhou2022osnetain`, `zhou2019osnet`, `zhou2019torchreid`, `he2023fastreid` |
 | Detectors | `jocher2023yolov8`, `jocher2026yolo26`; `ge2021yolox` (mentioned for comparison only) |
-| Checkpoints | `ckpt_yolov8n`, `ckpt_osnet_ain_msmt17`, `ckpt_osnet_msmt17`, `ckpt_fastreid_sbs_msmt17`, `ckpt_yolo26` |
+| Checkpoints | `ckpt_yolov8n`, `ckpt_yolov8n_sdsmot`, `ckpt_osnet_ain_msmt17`, `ckpt_osnet_ain_vehicle`, `ckpt_osnet_msmt17`, `ckpt_fastreid_sbs_msmt17`, `ckpt_yolo26` |
 
 ### Dataset credits
 
@@ -373,11 +447,16 @@ research and education only.
 |---|---|---|---|
 | MOT17 | benchmark sequences and ground truth | `milan2016mot16`; `brostrom2023boxmot` (MOT17-50 archive) | CC BY-NC-SA 3.0, non-commercial |
 | MOT15, MOT20 | evaluation rules only, no data used yet | `lealtaixe2015mot15`, `dendorfer2020mot20` | CC BY-NC-SA 3.0, non-commercial |
+| KITTI Tracking | vehicle sequences and ground truth | `geiger2012kitti` | CC BY-NC-SA 3.0, non-commercial |
+| SeaDronesSee | ship sequences and ground truth | `varga2022seadronessee` | CC0 1.0 |
+| VeRi, VERI-Wild | training data of the vehicle OSNet-AIN weights | `liu2018provid`, `lou2019veriwild` | given on request, non-commercial purposes only |
+| CompCars | training data of the vehicle OSNet-AIN weights | `yang2015compcars` | non-commercial research only |
+| VMMRdb | training data of the vehicle OSNet-AIN weights | `tafazzoli2017vmmrdb` | MIT |
 | MSMT17 | training data of the OSNet, OSNet-AIN and FastReID weights | `wei2018msmt17` | scientific research only, no commercial use, no redistribution |
 | COCO | training data of the YOLOv8 and YOLO26 detectors | `lin2014coco` | annotations CC BY 4.0; images follow the Flickr terms of use |
 | ImageNet | training data of the YOLO26n-cls stand-in | `russakovsky2015imagenet` | not confirmed from the official site; used here for non-commercial research and education only |
 
-The screenshots and demo video in `docs/` contain MOT17 frames with tracking overlays added. They are
+The screenshots in `docs/` contain MOT17 frames with tracking overlays added. They are
 shared under the same CC BY-NC-SA 3.0 licence as MOT17, not under the licence of the code.
 
 ## Licences

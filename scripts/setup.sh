@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fetch third-party ReID code (pinned), weights and the MOT17-50 dataset, and verify checksums.
-# Everything comes from GitHub, except the default ReID model (Hugging Face).
+# Everything comes from GitHub, except the default ReID model (Hugging Face) and the vehicle one (OpenVINO).
+# KITTI and SeaDronesSee are not fetched: see scripts/prepare_dataset.py.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,6 +28,9 @@ fetch https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-cls
 # default ReID model: OSNet-AIN x1.0 MSMT17, ONNX export at a fixed revision (this one is on Hugging Face)
 fetch https://huggingface.co/mprib/osnet-ain-x1-0-msmt17-onnx/resolve/306c3dca7875c91a7cbffe48dadc673de73fbb1b/osnet_ain_x1_0_msmt17.onnx \
       weights/osnet_ain_x1_0_msmt17.onnx f11a8fa82c3980f13f563210ddf197346bbd8d1bd0dca364c4ad6c4e39794116
+# vehicle ReID model: OSNet-AIN x1.0, OpenVINO Open Model Zoo vehicle-reid-0001
+fetch https://storage.openvinotoolkit.org/repositories/open_model_zoo/public/2022.1/vehicle-reid-0001/osnet_ain_x1_0_vehicle_reid.onnx \
+      weights/osnet_ain_x1_0_vehicle_reid.onnx 4aaad3e5db648618b0df3d2ff21c61323985ff9e50194c3d2edd4fb87c92d91f
 # fast-reid model zoo: SBS(R50-ibn) MSMT17
 fetch https://github.com/JDAI-CV/fast-reid/releases/download/v0.1.1/msmt_sbs_R50-ibn.pth weights/msmt_sbs_R50-ibn.pth 4e10cfb5dc667df0ff448838df6f9b56c9d10a95b5349bb9afebaf241a16de4a
 # torchreid OSNet x1.0 MSMT17. The official link is on Google Drive; this is a byte-identical copy
