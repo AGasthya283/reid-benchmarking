@@ -260,8 +260,8 @@ class AddCheckpoint(Temp):
         torch.save(tiny_model().state_dict(), self.tmp / "sd.pth")
         good = write_onnx(self.tmp / "d.onnx")
         cases = [(("--name", "sd", "--weights", str(self.tmp / "sd.pth")), "state dict"),
-                 (("--name", "none", "--weights", good), "bad model name"),
-                 (("--name", "a__b", "--weights", good), "bad model name"),
+                 (("--name", "none", "--weights", good), "bad name"),
+                 (("--name", "a__b", "--weights", good), "bad name"),
                  (("--name", "base", "--weights", good, "--force"), "already defined"),
                  (("--name", "x", "--weights", "gone.onnx"), "not found"),
                  (("--name", "x", "--weights", write_onnx(self.tmp / "z.onnx", scale=0.0)), "identical"),

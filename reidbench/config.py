@@ -16,11 +16,31 @@ def config_path(path=None) -> Path:
 
 
 def check_name(name: str) -> str:
-    """Model names end up in file names and in run tags of the form tracker__model."""
+    """Names end up in file and folder names and in run tags of the form tracker__model."""
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", name) or "__" in name or name == "none":
-        raise ValueError(f"bad model name {name!r}: use letters, digits, '_' and '-', no '-' at the start, "
+        raise ValueError(f"bad name {name!r}: use letters, digits, '_' and '-', no '-' at the start, "
                          "no '__', and not 'none'")
     return name
+
+
+def results_dir(cfg: dict, root: Path) -> Path:
+    """The results folder of the dataset, detector and label. Names have no dot, so a label cannot be mistaken for
+    a part of the detector's name."""
+    label = f".{cfg['label']}" if cfg.get("label") else ""
+    return Path(root) / "results" / f"{cfg['dataset']['name']}__{cfg['detector']['name']}{label}"
+
+
+def result_sets(cfg: dict, root: Path) -> dict:
+    """Existing results folders of the dataset and detector by label. The one without a label ("") comes first,
+    unless only the others have scores."""
+    main = results_dir({**cfg, "label": None}, root)
+    labelled = {p.name[len(main.name) + 1:]: p for p in sorted(main.parent.glob(f"{main.name}.*"))
+                if (p / "metrics.json").is_file()}
+    # "__" marks results of only some sequences, see run_dir() in scripts/run_benchmark.py
+    labelled = {label: p for label, p in labelled.items() if "__" not in label}
+    if not labelled or (main / "metrics.json").is_file():
+        return {"": main, **labelled}
+    return {**labelled, "": main} if main.is_dir() else labelled
 
 
 def _detectors(cfg: dict, path: Path) -> dict:
@@ -41,7 +61,7 @@ def _detectors(cfg: dict, path: Path) -> dict:
     return found
 
 
-def load_config(path=None, detector=None) -> dict:
+def load_config(path=None, detector=None, label=None) -> dict:
     """``detector`` selects one of ``cfg["detectors"]``; the default is the ``detector:`` entry."""
     path = config_path(path)
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -62,4 +82,7 @@ def load_config(path=None, detector=None) -> dict:
     elif detector is not None:
         raise ValueError(f"{path} has no 'detector' entry")
     cfg.setdefault("device", "auto")
+    if label == "main":
+        raise ValueError("the label 'main' stands for the results without a label")
+    cfg["label"] = None if label is None else check_name(label)
     return cfg

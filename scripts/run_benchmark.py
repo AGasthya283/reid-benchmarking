@@ -6,6 +6,7 @@ does missing work.
   python scripts/run_benchmark.py                       # everything
   python scripts/run_benchmark.py --reid my_model none   # one checkpoint against the no-ReID baseline
   python scripts/run_benchmark.py --stages track eval report --trackers deepocsort
+  python scripts/run_benchmark.py --label gpu           # own folder results/<dataset>__<detector>.gpu/
 """
 import argparse
 import gc
@@ -21,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from reidbench.cache import NO_REID, Cache, embed_mask, read_json  # noqa: E402
-from reidbench.config import load_config  # noqa: E402
+from reidbench.config import load_config, results_dir  # noqa: E402
 from reidbench.data import load_sequences, write_eval_gt  # noqa: E402
 from reidbench.detect import load_dets  # noqa: E402
 from reidbench.gpu import GpuMonitor, gpu_text  # noqa: E402
@@ -106,7 +107,8 @@ def run_dir(cfg):
     subset = "__" + "+".join(cfg["subset"]) if cfg.get("subset") else ""
     if len(subset) > 100:  # folder names have a length limit
         subset = f"__{len(cfg['subset'])}seqs-{zlib.crc32(subset.encode()):08x}"
-    return ROOT / "results" / f"{cfg['dataset']['name']}__{cfg['detector']['name']}{subset}"
+    folder = results_dir(cfg, ROOT)
+    return folder.with_name(folder.name + subset)
 
 
 def has_tracks(tag_dir: Path, seqs) -> bool:
@@ -189,6 +191,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", help="default: $REIDBENCH_CONFIG or configs/benchmark.yaml")
     ap.add_argument("--detector", metavar="NAME", help="default: 'detector' in the config")
+    ap.add_argument("--label", metavar="NAME", help="use the results folder of this name, so that other results of "
+                                                    "the same detector are kept")
     ap.add_argument("--stages", nargs="*", default=["gmc", "embed", "track", "eval", "report"])
     ap.add_argument("--reid", nargs="*", help="subset of reid_models (+ 'none' for the no-ReID baseline)")
     ap.add_argument("--trackers", nargs="*")
@@ -197,7 +201,7 @@ def main(argv=None):
     ap.add_argument("--device", choices=["auto", "cpu", "cuda"], help="default: 'device' in the config")
     a = ap.parse_args(argv)
     try:
-        cfg = load_config(a.config, a.detector)
+        cfg = load_config(a.config, a.detector, a.label)
     except ValueError as e:
         ap.error(str(e))
     seqs = load_sequences(ROOT / cfg["dataset"]["split_dir"], a.seqs or cfg["dataset"].get("sequences"))

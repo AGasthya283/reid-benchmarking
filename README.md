@@ -19,6 +19,7 @@ The main published grid is **3 trackers x 3 ReID models (+ a no-ReID baseline)**
 
 **Results: [`results/MOT17-50__yolo26l_1280/RESULTS.md`](results/MOT17-50__yolo26l_1280/RESULTS.md)**
 (also `results.csv`, `results_per_sequence.csv`, `metrics.json`, `speed.json`).
+[OSNet-AIN with the same detections](#osnet-ain-with-yolo26-l) has a table of its own.
 
 ### Headline results (MOT17-50, YOLO26-L detections, CPU)
 
@@ -58,7 +59,27 @@ crowded MOT17-04, with about 50 people per frame; association is the average ove
 - **The detector is the limit here.** Most errors are missed people (low IDR and MOTA, high IDP); HOTA is 9 to 11 points
   below the same tracker on YOLO26-L.
 - **OSNet-AIN adds about 0.3 HOTA** and saves 1 to 4 ID switches in the two trackers that can run without ReID. With so
-  few detections this is a weak test of a ReID model; use a stronger detector to compare checkpoints.
+  few detections this is a weak test of a ReID model; the next table uses a stronger detector.
+
+### OSNet-AIN with YOLO26-L
+
+MOT17-50, the YOLO26-L detector of the main grid, NVIDIA GTX 1050 Ti. Full tables:
+[`results/MOT17-50__yolo26l_1280.gpu/RESULTS.md`](results/MOT17-50__yolo26l_1280.gpu/RESULTS.md).
+
+| Tracker | ReID | HOTA | MOTA | MOTP | IDF1 | IDP | IDR | IDSW | FPS |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Deep OC-SORT | none | 43.49 | 36.03 | 84.02 | 50.00 | 81.63 | 36.03 | 121 | 6.8 |
+| Deep OC-SORT | OSNet-AIN | 43.72 | 36.04 | 84.01 | 50.34 | 82.20 | 36.28 | 116 | 2.6 |
+| TrackTrack | OSNet-AIN | **47.82** | 39.98 | 82.99 | 55.36 | 81.23 | 41.99 | 89 | 2.6 |
+| FastTracker | none | 45.29 | 37.05 | 82.00 | 52.01 | 75.52 | 39.66 | 170 | 6.9 |
+| FastTracker | OSNet-AIN | 46.22 | 37.22 | 82.04 | 53.26 | 77.32 | 40.62 | 143 | 2.6 |
+
+FPS was measured as above, here with about 40 people per frame.
+
+- **The runs without ReID give the same scores as in the main grid** (HOTA, AssA, IDF1, DetA, MOTA, IDSW, FP and FN),
+  although detection ran on a GPU instead of a CPU and the metrics of this repository replaced TrackEval.
+- **OSNet-AIN is on par with the ReID models of the main grid**: within 0.3 HOTA of the best one in every tracker. It
+  saves 27 ID switches in FastTracker and 5 in Deep OC-SORT, compared with no ReID.
 
 ## Protocol
 
@@ -82,7 +103,7 @@ held fixed:
    (no interpolation / GBI / AFLink), so these are online results.
 5. **Evaluation** with the metrics defined in [`reidbench/metrics`](reidbench/metrics/__init__.py)
    (see [Metrics](#metrics)), pedestrian class, standard MOT17 preprocessing (distractor classes
-   removed). The YOLO26-L results above were scored with TrackEval, before these metrics were added.
+   removed). The results of the main grid were scored with TrackEval, before these metrics were added.
 
 ### Metrics
 
@@ -102,7 +123,7 @@ simulated scenes with the MOT15, MOT16, MOT17 and MOT20 rules.
 
 MOTA, MOTP and IDSW match boxes frame by frame at IoU >= 0.5. IDP, IDR and IDF1 match whole
 trajectories one to one. **For comparing ReID models, look at IDF1, AssA and IDSW first**: MOTA and
-MOTP mostly reflect the detector. The published YOLO26-L results
+MOTP mostly reflect the detector. The results of the main grid
 do not include MOTP, IDP and IDR yet; they show as `-` or are hidden until the benchmark is run again.
 Also reported: DetA, AssA, LocA, TP, FP, FN, MT, PT, ML and Frag.
 
@@ -151,7 +172,8 @@ own results folder.
 
 A results table only holds runs made from the same detections, parameters and rules; others are left out
 with a message. The published results do not record their inputs, so your first run replaces them in your
-working copy. Runs with `--seqs` go to a results folder of their own.
+working copy. To keep them, add `--label NAME` to `run_benchmark.py`, `benchmark_speed.py` and `make_videos.py`: the
+results then go to `results/<dataset>__<detector>.NAME`. Runs with `--seqs` go to a results folder of their own.
 
 ### GPU
 
@@ -188,6 +210,7 @@ with environment variables instead of editing the file:
 | `STREAMLIT_SERVER_PORT` | `8501` | port to listen on |
 
 The detector chosen in the sidebar applies to every page. Pick `yolo26l_1280` to see the main published grid.
+When a detector has several sets of results (`--label`), **Results** in the sidebar switches between them.
 Runs made with a model that was replaced since are hidden until the benchmark is run again.
 
 | Page | What it does |
