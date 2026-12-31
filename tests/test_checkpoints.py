@@ -184,6 +184,35 @@ class Backends(Temp):
             with self.assertRaises(RuntimeError):
                 self.build({"backend": "onnx", "weights": path}, device="cuda")
 
+    def test_gpu_batches_always_have_one_size(self):
+        """Another size would make onnxruntime tune the model again, for seconds, in almost every frame."""
+        real, sizes = backends._session, []
+
+        def on_gpu(path, threads, device):
+            sess = real(path, threads, "cpu")[0]
+            spy = mock.Mock(wraps=sess)
+            spy.run.side_effect = lambda out, feed: sizes.append(len(*feed.values())) or sess.run(out, feed)
+            return spy, "cuda"
+
+        torch.save(tiny_model().state_dict(), self.tmp / "sd.pth")
+        dynamic = {"backend": "onnx", "weights": write_onnx(self.tmp / "d.onnx")}
+        exported = {"backend": "custom", "factory": "test_checkpoints:tiny_model", "runtime": "onnx",
+                    "weights": str(self.tmp / "sd.pth"), "onnx_path": str(self.tmp / "t_{h}x{w}.onnx")}
+        for spec, size in ((dynamic, backends.GPU_BATCH), (exported, backends.GPU_BATCH),
+                           ({**dynamic, "batch_size": 3}, 3), ({**exported, "batch_size": 3}, 3),
+                           ({"backend": "onnx", "weights": write_onnx(self.tmp / "f.onnx", batch=2)}, 2)):
+            with self.subTest(spec=spec):
+                expected = self.build(spec, "cpu")
+                sizes.clear()
+                with mock.patch.object(backends, "_session", on_gpu):
+                    emb = self.build(spec, "cuda")
+                self.assertEqual(set(sizes), {size})  # tuned while loading ...
+                self.assertEqual(emb.time_s, 0.0)     # ... and not counted as model time
+                for n in (1, 2, 5, 9):
+                    boxes = np.resize(BOXES, (n, 4))
+                    np.testing.assert_allclose(emb(IMG, boxes), expected(IMG, boxes), atol=1e-5)
+                self.assertEqual(set(sizes), {size})
+
     @unittest.skipUnless(HAS_LIBS and torch.cuda.is_available(), "no CUDA GPU")
     def test_gpu_matches_cpu(self):
         torch.save(tiny_model().state_dict(), self.tmp / "sd.pth")
