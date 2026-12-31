@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from reidbench.cache import NO_REID, Cache  # noqa: E402
-from reidbench.config import config_path, load_config  # noqa: E402
+from reidbench.config import config_path, load_config, result_sets  # noqa: E402
 from reidbench.data import load_sequences, write_eval_gt  # noqa: E402
 from reidbench.detect import load_dets  # noqa: E402
 from reidbench.gpu import GpuMonitor, cpu_name, resolve_device  # noqa: E402
@@ -61,7 +61,11 @@ except (OSError, ValueError, yaml.YAMLError) as e:
     st.stop()
 DET = CFG["detector"]["name"]
 DETECTORS = CFG.get("detectors") or {DET: CFG["detector"]}
-RUN_DIR = ROOT / "results" / f"{CFG['dataset']['name']}__{DET}"
+RESULT_SETS = result_sets(CFG, ROOT)
+RESULTS = st.session_state.get(f"results_{DET}")  # the choice in the sidebar
+if RESULTS not in RESULT_SETS:
+    RESULTS = next(iter(RESULT_SETS))
+RUN_DIR = RESULT_SETS[RESULTS]
 CACHE = Cache(CFG, ROOT)
 SPLIT_DIR = ROOT / CFG["dataset"]["split_dir"]
 REID_KEYS = list(CFG["reid_models"])
@@ -208,7 +212,9 @@ def page_leaderboard():
     if not m:
         st.info(f"No `metrics.json` in `results/{RUN_DIR.name}` yet. Run `python scripts/run_benchmark.py`; "
                 "pages that only need the caches work as soon as those exist.")
-        others = [d for d in DETECTORS if (RUN_DIR.parent / f"{ds['name']}__{d}" / "metrics.json").exists()]
+        others = [d for d, spec in DETECTORS.items()
+                  if d != DET and any((p / "metrics.json").exists()
+                                      for p in result_sets({**CFG, "detector": spec}, ROOT).values())]
         if others:
             st.info(f"Results exist for: {', '.join(f'`{d}`' for d in others)}. Pick one as **Detector** in the "
                     "sidebar.")
@@ -876,6 +882,9 @@ with st.sidebar:
     page = st.radio("Page", list(PAGES), label_visibility="collapsed")
     st.divider()
     st.selectbox("Detector", list(DETECTORS), key="detector")
+    if len(RESULT_SETS) > 1:
+        st.selectbox("Results", list(RESULT_SETS), key=f"results_{DET}", format_func=lambda x: x or "main",
+                     help="results saved with --label are listed under that name; speeds may come from other computers")
     st.caption(f"Dataset `{CFG['dataset']['name']}` · detector `{DET}`")
     if any(dets_outdated(s) for s in sequences()):
         st.warning("The detections of this detector are outdated (its file or settings changed), and so may be "
@@ -887,7 +896,9 @@ with st.sidebar:
         st.caption("Dataset not found on this machine.")
     st.caption(f"Evaluated runs: {len(metrics())}")
     if outdated_runs():
+        label = f" --label {RESULTS}" if RESULTS else ""
         st.warning(f"Hidden outdated runs: {', '.join(f'`{t}`' for t in outdated_runs())}. A model, its settings or "
-                   f"the detections changed since. Run `python scripts/run_benchmark.py --detector {DET}` again.")
+                   f"the detections changed since. Run "
+                   f"`python scripts/run_benchmark.py --detector {DET}{label}` again.")
 
 PAGES[page]()

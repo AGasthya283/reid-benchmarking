@@ -304,6 +304,41 @@ class StreamlitAppTest(unittest.TestCase):
         self.assertIn("results/SYN__new", info)
         self.assertIn("Results exist for: `det`", info)
 
+    def test_results_picker(self):
+        root = self.copy_project()
+        results = root / "results"
+        self.assertNotIn("Results", [s.label for s in self.page(root, "Leaderboard").sidebar.selectbox])
+        shutil.copytree(results / "SYN__det", results / "SYN__det.gpu")
+        for tag in TAGS[:-1]:
+            shutil.rmtree(results / "SYN__det.gpu" / "trackers" / tag)
+        scores = json.loads((results / "SYN__det.gpu" / "metrics.json").read_text())
+        (results / "SYN__det.gpu" / "metrics.json").write_text(json.dumps({TAGS[-1]: scores[TAGS[-1]]}))
+        at = self.page(root, "Leaderboard")
+        picker = at.sidebar.selectbox(key="results_det")
+        self.assertEqual((picker.options, picker.value), (["main", "gpu"], ""))
+        self.assertEqual(len(at.dataframe[0].value), len(TAGS))
+        at = self.clean(picker.set_value("gpu").run())
+        self.assertEqual(len(at.dataframe[0].value), 1)
+        at = self.clean(at.sidebar.radio[0].set_value("Video viewer").run())  # the choice holds on other pages
+        self.assertEqual(len(at.main.selectbox[1].options), 1)
+        at = self.clean(at.sidebar.selectbox(key="results_det").set_value("").run())
+        self.assertEqual(len(at.main.selectbox[1].options), len(TAGS))
+        (results / "SYN__det" / "metrics.json").unlink()
+        at = self.page(root, "Leaderboard")
+        self.assertEqual((at.sidebar.selectbox(key="results_det").value, len(at.dataframe[0].value)), ("gpu", 1))
+        at = self.clean(at.sidebar.selectbox(key="results_det").set_value("").run())
+        self.assertNotIn("Results exist for", "".join(i.value for i in at.info))
+        shutil.rmtree(results / "SYN__det")  # only labelled results left
+        self.assertEqual(len(self.page(root, "Leaderboard").dataframe[0].value), 1)
+
+    def test_published_results_with_a_label(self):
+        at = self.clean(self.app(APP))
+        at = self.clean(at.sidebar.selectbox(key="detector").set_value("yolo26l_1280").run())
+        published = at.dataframe[0].value
+        self.assertIn("fastreid_sbs_r50ibn_msmt17", set(published["ReID"]))
+        at = self.clean(at.sidebar.selectbox(key="results_yolo26l_1280").set_value("gpu").run())
+        self.assertEqual(set(at.dataframe[0].value["ReID"]), {"osnet_ain_x1_0_msmt17", "none"})
+
     def test_first_reid_model_is_preselected(self):
         at = self.clean(self.app(APP))
         at = self.clean(at.sidebar.radio[0].set_value("Test videos").run())
