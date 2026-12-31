@@ -4,6 +4,7 @@ Everything is filed under the dataset name: ``cache/<dataset>/{dets,emb}/<detect
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import zlib
 from functools import lru_cache
@@ -48,6 +49,15 @@ def _fingerprint(spec: str, mtime_ns: int, size: int) -> str:
     return fingerprint(json.loads(spec))
 
 
+@lru_cache(maxsize=32)
+def _file_hash(path: str, mtime_ns: int, size: int) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()[:16]
+
+
 class Cache:
     def __init__(self, cfg: dict, root: Path):
         self.cfg, self.root = cfg, Path(root)
@@ -55,6 +65,25 @@ class Cache:
 
     def dets(self, seq: str) -> Path:
         return self.dir / "dets" / self.cfg["detector"]["name"] / f"{seq}.npz"
+
+    def det_fingerprint(self) -> str | None:
+        """Detector weights and settings. None when the weights are not on this computer."""
+        d = self.cfg["detector"]
+        p = self.root / d["weights"]
+        if not p.is_file():
+            return None
+        files = [f for f in (p, p.with_name(p.name + ".data")) if f.is_file()]  # .data: weights of a large ONNX model
+        weights = "-".join(_file_hash(str(f), f.stat().st_mtime_ns, f.stat().st_size) for f in files)
+        settings = [d.get(k) for k in ("imgsz", "conf", "nms_loose", "nms_std")] + [list(d.get("classes", [0]))]
+        return f"{weights}-{zlib.crc32(json.dumps(settings).encode()):08x}"
+
+    def dets_current(self, seq: str) -> bool:
+        """Detections made before fingerprints were recorded, or whose weights are gone, are taken as they are."""
+        p = self.dets(seq)
+        if not p.exists():
+            return False
+        made, now = read_json(p.with_suffix(".json")).get("fingerprint"), self.det_fingerprint()
+        return made is None or now is None or made == now
 
     def gmc(self, seq: str) -> Path:
         return self.dir / "gmc" / f"{seq}.npy"
@@ -103,3 +132,14 @@ class Cache:
             return False
         # Through JSON, as the saved copy has been.
         return read_json(tag_dir / "inputs.json") == json.loads(json.dumps(self.run_inputs(tracker, model, seqs)))
+
+    def run_outdated(self, tag_dir: Path, seqs) -> bool:
+        """Was the run made from something else than the current inputs? False when that cannot be told: the
+        published runs do not record their inputs, and without the detections there is nothing to compare."""
+        if not seqs or not (tag_dir / "inputs.json").exists() or not all(self.dets(s).exists() for s in seqs):
+            return False
+        model = tag_dir.name.split("__", 1)[1]
+        if model in self.cfg["reid_models"] and self.fingerprint(model) is None and not all(
+                read_json(self.emb(model, s).with_suffix(".json")).get("fingerprint") for s in seqs):
+            return False  # neither the weights nor a record of them
+        return not all(self.dets_current(s) for s in seqs) or not self.run_current(tag_dir, seqs)

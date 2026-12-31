@@ -96,7 +96,7 @@ class GpuReporting(unittest.TestCase):
     GPU = {"name": "Card", "samples": 2, "util_mean": 55.4, "util_max": 90, "vram_peak_mb": 812, "vram_start_mb": 10,
            "vram_total_mb": 4096, "power_mean_w": None, "temp_max_c": 60}
 
-    def report(self, emb_extra=None, speed=None, timing=None):
+    def report(self, emb_extra=None, speed=None, timing=None, det=None):
         from reidbench.report import write_report
 
         m = score([gt_row(1, 1, 0)], [trk_row(1, 1, 0)], 1)
@@ -106,6 +106,7 @@ class GpuReporting(unittest.TestCase):
             root = Path(tmp)
             (root / "cache/D/dets/det").mkdir(parents=True)
             np.savez(root / "cache/D/dets/det/s.npz", model_time_s=1.0)
+            (root / "cache/D/dets/det/s.json").write_text(json.dumps(det or {}))
             (root / "cache/D/emb/det/a").mkdir(parents=True)
             stats = {"crops": 4, "model_time_s": 0.02, "dim": 8, **(emb_extra or {})}
             (root / "cache/D/emb/det/a/s.json").write_text(json.dumps(stats))
@@ -186,6 +187,14 @@ class GpuReporting(unittest.TestCase):
             with self.subTest(current):
                 rows = self.report({"fingerprint": current}, speed)[1]
                 self.assertEqual((rows["a"]["reid_ms_per_crop"], rows["a"]["e2e_fps"]), (cell, cell))
+
+    def test_speed_of_a_replaced_detector_is_not_used(self):
+        speed = {"cpu": "Other CPU", "frames": 1, "sequence": "s", "threads": 4,
+                 "detector_s_per_frame": 5.0, "reid": {}}
+        for made, now, used in (("old", "new", False), ("old", "old", True), (None, "new", True), ("old", None, True)):
+            with self.subTest(made=made, now=now):
+                text = self.report(speed={**speed, "detector_fingerprint": made}, det={"fingerprint": now})[0]
+                self.assertEqual(("5.00 s/frame" in text, "Hardware: Other CPU" in text), (used, used))
 
     def test_speed_only_counts_the_scored_sequences(self):
         timing = {"s": {"frames": 1, "tracker_s": 0.1}, "other": {"frames": 99, "tracker_s": 50}}

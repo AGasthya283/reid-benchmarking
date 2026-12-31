@@ -63,6 +63,10 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
     new_runs = any((run_dir / "trackers" / t / "inputs.json").exists() for t in metrics)
     if speed and new_runs and speed.get("cpu") != cpu_name():
         speed = None
+    # Nor with the speed of another detector file or other settings (older files do not say).
+    made, now = (speed or {}).get("detector_fingerprint"), det_records[0].get("fingerprint")
+    if made and now and made != now:
+        speed = None
     if speed:
         # Speeds measured with another checkpoint of the same name do not count.
         speed["reid"] = {k: v for k, v in speed["reid"].items()
@@ -117,6 +121,7 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
     desc = {k: v.get("description", k) for k, v in cfg["reid_models"].items()}
     desc["none"] = "no appearance (tracker's motion-only configuration)"
     L = []
+    cpu = (speed or {}).get("cpu") or cpu_name()
     L.append(f"# Results - {cfg['dataset']['name']}, detector `{det_name}`\n")
     if speed:
         device = speed.get("device", "cpu")
@@ -128,7 +133,7 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
         timed_on = f"detector run on {_devices(det_records)}, ReID on {device}"
     gpu_text = f" ({gpu_name})" if gpu_name and "cuda" in device else ""
     L.append(f"{len(seqs)} sequences, {n_frames} frames. Metrics from `reidbench/metrics` (pedestrian class). "
-             f"Hardware: {cpu_name()}, {cfg.get('threads', 4)} CPU threads; "
+             f"Hardware: {cpu}, {cfg.get('threads', 4)} CPU threads; "
              f"{timed_on}{gpu_text}.\n")
     L.append("## Main table\n")
     L.append("| Tracker | ReID model | HOTA | AssA | IDF1 | IDP | IDR | IDSW | DetA | MOTA | MOTP | ReID ms/crop | e2e FPS |")

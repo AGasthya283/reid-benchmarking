@@ -12,5 +12,6 @@ __pycache__/
 /results/*/videos/
 # local Python environment
 /.venv/
-# checkpoints registered on this computer (may hold local paths)
+# models registered on this computer (may hold local paths)
 /configs/checkpoints/
+/configs/detectors/
