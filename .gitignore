@@ -9,6 +9,8 @@ __pycache__/
 # raw tracker outputs and TrackEval GT copies (regenerable; metrics are committed)
 /results/*/trackers/*/data/
 /results/*/gt/
+# what a run was made from; only of use next to this computer's cache
+/results/*/trackers/*/inputs.json
 /results/*/videos/
 # local Python environment
 /.venv/

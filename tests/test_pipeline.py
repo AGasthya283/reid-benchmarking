@@ -323,7 +323,11 @@ class Scripts(unittest.TestCase):
                 "dataset": {"name": "D", "split_dir": str(root / "gt")},
                 "detector": {"name": "det", "weights": "w.pt", "imgsz": 32, "conf": 0.1, "nms_loose": 0.95,
                              "nms_std": 0.8, "classes": [3]},
-                "reid_models": {"m": {"backend": "onnx"}}, "trackers": {}}))
+                "reid_models": {"m": {"backend": "onnx"}, "gone": {"backend": "onnx", "weights": "gone.onnx"},
+                                "here": {"backend": "onnx", "weights": str(root / "here.onnx")}},
+                "trackers": {}}))
+            (root / "here.onnx").write_bytes(b"stands in for a ReID model")
+            results = root / "results/D__det/speed.json"
             fake = {"ultralytics": types.SimpleNamespace(YOLO=_Detector)}
             argv = ["x", "--config", str(config), "--device", "cpu"]
             out = io.StringIO()
@@ -332,9 +336,47 @@ class Scripts(unittest.TestCase):
                 _Detector.devices, _Detector.classes = [], []
                 with mock.patch.object(sys, "argv", argv):
                     run_detection.main()
-                with mock.patch.object(sys, "argv", [*argv, "--frames", "2"]), \
-                        mock.patch.object(benchmark_speed, "build_embedder", lambda *a, **k: _Embedder()):
-                    benchmark_speed.main()  # no MOT17-04 here, so the first sequence
+
+                def speed_run(*args):
+                    with mock.patch.object(sys, "argv", [*argv, *args]), \
+                            mock.patch.object(benchmark_speed, "build_embedder", lambda *a, **k: _Embedder()):
+                        benchmark_speed.main()
+                    return json.loads(results.read_text())
+
+                first = speed_run("--frames", "2")  # no MOT17-04 here, so the first sequence
+                self.assertEqual(set(first["reid"]), {"m", "here"})
+                self.assertIn("gone: weights gone.onnx not found, skipped", out.getvalue())
+                # models that are not timed again keep their numbers ...
+                again = speed_run("--frames", "2", "--reid", "m")
+                self.assertEqual(again["reid"]["here"], first["reid"]["here"])
+                self.assertNotEqual(again["reid"]["m"], first["reid"]["m"])
+                self.assertEqual(set(speed_run("--frames", "2", "--reid", "none")["reid"]), {"m", "here"})
+                # ... unless they were measured under other conditions
+                self.assertEqual(set(speed_run("--frames", "1", "--reid", "m")["reid"]), {"m"})
+                # ... or the model was replaced, changed or removed, or its file is gone
+                def replaced(cfg):
+                    (root / "here.onnx").write_bytes(b"another model")
+
+                changes = (replaced, lambda cfg: cfg["reid_models"]["here"].update(batch_size=4),
+                           lambda cfg: cfg["reid_models"]["here"].update(rgb=False),
+                           lambda cfg: cfg["reid_models"].pop("here"), lambda cfg: (root / "here.onnx").unlink())
+                original = config.read_text()
+                for i, change in enumerate(changes):
+                    with self.subTest(change=i):
+                        self.assertEqual(set(speed_run("--frames", "2")["reid"]), {"m", "here"})
+                        cfg = json.loads(original)
+                        change(cfg)
+                        config.write_text(json.dumps(cfg))
+                        self.assertEqual(set(speed_run("--frames", "2", "--reid", "m")["reid"]), {"m"})
+                        config.write_text(original)
+                before = results.read_text()
+                for args, message in ((("--reid", "gone"), "weights not found: gone (gone.onnx)"),
+                                      (("--reid", "typo"), "unknown ReID model: typo")):
+                    with contextlib.redirect_stderr(out), self.assertRaises(SystemExit):
+                        speed_run(*args)
+                    self.assertIn(message, out.getvalue())
+                self.assertEqual(results.read_text(), before)
+                speed_run("--frames", "2")
                 (root / "w.pt").write_bytes(b"replaced")
                 with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(out), \
                         self.assertRaises(SystemExit):
@@ -345,7 +387,7 @@ class Scripts(unittest.TestCase):
             side = json.loads((root / "cache/D/dets/det/A.json").read_text())
             self.assertEqual((side["device"], side["gpu"]), ("cpu", None))
             self.assertGreater(side["model_time_s"], 0)
-            speed = json.loads((root / "results/D__det/speed.json").read_text())
+            speed = json.loads(results.read_text())
             self.assertEqual((speed["device"], speed["gpu_name"], speed["detector_gpu"], speed["sequence"]),
                              ("cpu", None, None, "A"))
             self.assertEqual(speed["detector_fingerprint"], side["fingerprint"])

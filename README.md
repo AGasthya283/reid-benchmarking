@@ -6,10 +6,10 @@ benchmark it in every tracker with MOTA, MOTP, HOTA, IDF1, IDP, IDR and ID switc
 ([how to](#benchmark-your-own-models)).
 The published results are on MOT17. All paths are relative to the repository root.
 
-The defaults are **YOLOv8 nano** as detector and **OSNet-AIN x1.0** (MSMT17) as ReID model. Neither has published
-results yet.
+The defaults are **YOLOv8 nano** as detector and **OSNet-AIN x1.0** (MSMT17) as ReID model
+([results](#results-with-the-default-models)).
 
-The published grid is **3 trackers x 3 ReID models (+ a no-ReID baseline)**, on YOLO26-L detections:
+The main published grid is **3 trackers x 3 ReID models (+ a no-ReID baseline)**, on YOLO26-L detections:
 
 | Trackers | ReID models |
 |---|---|
@@ -39,13 +39,35 @@ Takeaways:
 - **OSNet x1.0 is the best accuracy/cost trade-off**: best TrackTrack HOTA at about 4x less compute than FastReID. The ImageNet stand-in is ~60x cheaper still and recovers most of the gain.
 - Tracker defaults were tuned for MOT17-trained detectors; with this COCO detector, lowering thresholds helps a lot (e.g. FastTracker `track_thresh` 0.7 -> 0.5: +5.5 HOTA on MOT17-02/04 in the Test bench). The grid uses the published defaults unchanged.
 
+### Results with the default models
+
+MOT17-50, YOLOv8 nano detections (640 px), NVIDIA GTX 1050 Ti. Full tables:
+[`results/MOT17-50__yolov8n_640/RESULTS.md`](results/MOT17-50__yolov8n_640/RESULTS.md).
+
+| Tracker | ReID | HOTA | MOTA | MOTP | IDF1 | IDP | IDR | IDSW | FPS |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Deep OC-SORT | none | 33.23 | 24.31 | 83.13 | 35.46 | 82.18 | 22.61 | 75 | 64.4 |
+| Deep OC-SORT | OSNet-AIN | 33.58 | 24.34 | 83.10 | 36.14 | 83.68 | 23.05 | 74 | 3.3 |
+| TrackTrack | OSNet-AIN | **36.94** | 27.09 | 82.03 | 40.44 | 83.03 | 26.73 | 44 | 3.3 |
+| FastTracker | none | 36.14 | 25.53 | 81.11 | 39.50 | 81.43 | 26.08 | 61 | 70.0 |
+| FastTracker | OSNet-AIN | 36.45 | 25.53 | 81.12 | 39.83 | 81.97 | 26.30 | 57 | 3.4 |
+
+FPS covers detector, ReID and association (not camera motion). Detector and ReID were timed on 30 frames of the
+crowded MOT17-04, with about 50 people per frame; association is the average over all sequences.
+
+- **The detector is the limit here.** Most errors are missed people (low IDR and MOTA, high IDP); HOTA is 9 to 11 points
+  below the same tracker on YOLO26-L.
+- **OSNet-AIN adds about 0.3 HOTA** and saves 1 to 4 ID switches in the two trackers that can run without ReID. With so
+  few detections this is a weak test of a ReID model; use a stronger detector to compare checkpoints.
+
 ## Protocol
 
 The point is to isolate the effect of the appearance model, so everything except the ReID model is
 held fixed:
 
 1. **Detections are computed once per detector** (`scripts/run_detection.py`) and shared by every run. The
-   published results use Ultralytics **YOLO26-L** (COCO, person class), 1280 px, conf >= 0.10, class-agnostic NMS.
+   main published grid uses Ultralytics **YOLO26-L** at 1280 px, the default is **YOLOv8 nano** at 640 px (both COCO,
+   person class, conf >= 0.10, class-agnostic NMS).
    Two sets are cached per frame: NMS IoU 0.80 (the standard set every tracker receives) and
    NMS IoU 0.95 (the extra "loose" set TrackTrack uses to recover suppressed detections; the 0.80
    set is obtained by re-applying NMS to it).
@@ -60,7 +82,7 @@ held fixed:
    (no interpolation / GBI / AFLink), so these are online results.
 5. **Evaluation** with the metrics defined in [`reidbench/metrics`](reidbench/metrics/__init__.py)
    (see [Metrics](#metrics)), pedestrian class, standard MOT17 preprocessing (distractor classes
-   removed). The published results above were scored with TrackEval, before these metrics were added.
+   removed). The YOLO26-L results above were scored with TrackEval, before these metrics were added.
 
 ### Metrics
 
@@ -80,7 +102,7 @@ simulated scenes with the MOT15, MOT16, MOT17 and MOT20 rules.
 
 MOTA, MOTP and IDSW match boxes frame by frame at IoU >= 0.5. IDP, IDR and IDF1 match whole
 trajectories one to one. **For comparing ReID models, look at IDF1, AssA and IDSW first**: MOTA and
-MOTP mostly reflect the detector. The published results
+MOTP mostly reflect the detector. The published YOLO26-L results
 do not include MOTP, IDP and IDR yet; they show as `-` or are hidden until the benchmark is run again.
 Also reported: DetA, AssA, LocA, TP, FP, FN, MT, PT, ML and Frag.
 
@@ -100,7 +122,7 @@ not reachable from the machine the benchmark was built on. Caveats:
 
 * It is not the usual "MOT17 half-val" split (that is the *second* half of each sequence), so
   numbers are not directly comparable with papers' ablation tables.
-* COCO-trained YOLO26 detections are used instead of the MOT17-trained YOLOX-X the trackers were
+* COCO-trained YOLO detections are used instead of the MOT17-trained YOLOX-X the trackers were
   tuned with, so absolute HOTA/MOTA are well below paper numbers (lower DetA). The ReID comparison is
   still apples-to-apples because every run sees identical detections.
 
@@ -117,14 +139,14 @@ pip install -r requirements.txt       # NVIDIA GPU: read "GPU" below first
 bash scripts/setup.sh                 # pinned third-party ReID code, weights, MOT17-50 (sha256-checked)
 python scripts/run_detection.py       # stage 1, cached in cache/           (yolo26l_1280: ~30 min on 4 CPU cores)
 python scripts/run_benchmark.py       # GMC -> embeddings -> tracking -> evaluation -> RESULTS.md
-python scripts/benchmark_speed.py     # isolated speed numbers -> speed.json (then re-run --stages report)
+python scripts/benchmark_speed.py     # isolated speed numbers -> speed.json (then re-run --stages report); --reid NAME for one model
 python scripts/sanity_reid.py         # GT-crop sanity check of every ReID model (rank-1 across 15 frames)
 ```
 
 Every stage is cached; `run_benchmark.py --stages track eval report --trackers deepocsort --reid none`
 etc. re-runs a subset. Embeddings and tracks are made again when the checkpoint, its preprocessing, the
 detections or the tracker parameters change. Add `--detector yolo26l_1280` to `run_detection.py`,
-`run_benchmark.py` and `benchmark_speed.py` to use the detector of the published results; every detector has its
+`run_benchmark.py` and `benchmark_speed.py` to use the detector of the main published grid; every detector has its
 own results folder.
 
 A results table only holds runs made from the same detections, parameters and rules; others are left out
@@ -165,7 +187,7 @@ with environment variables instead of editing the file:
 | `STREAMLIT_SERVER_ADDRESS` | `localhost` | address to listen on; use `0.0.0.0` only in a container or behind an authenticated proxy |
 | `STREAMLIT_SERVER_PORT` | `8501` | port to listen on |
 
-The detector chosen in the sidebar applies to every page. Pick `yolo26l_1280` to see the published results.
+The detector chosen in the sidebar applies to every page. Pick `yolo26l_1280` to see the main published grid.
 Runs made with a model that was replaced since are hidden until the benchmark is run again.
 
 | Page | What it does |
