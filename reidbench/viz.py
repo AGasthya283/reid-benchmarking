@@ -32,8 +32,11 @@ def load_mot(path_or_rows) -> np.ndarray:
 
 
 def load_gt(seq_root: Path) -> np.ndarray:
-    """Pedestrian GT (class 1, considered) -> (N, 7) [frame, id, x, y, w, h, vis]."""
-    g = np.loadtxt(Path(seq_root) / "gt" / "gt.txt", delimiter=",", ndmin=2)
+    """Ground truth of the tracked object (class 1, considered) -> (N, 7) [frame, id, x, y, w, h, vis]."""
+    path = Path(seq_root) / "gt" / "gt.txt"
+    if not path.stat().st_size:  # nothing to track in this sequence
+        return np.zeros((0, 7))
+    g = np.loadtxt(path, delimiter=",", ndmin=2)
     g = g[(g[:, 6] == 1) & (g[:, 7] == 1)]
     return g[:, [0, 1, 2, 3, 4, 5, 8]]
 

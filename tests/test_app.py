@@ -68,6 +68,7 @@ def make_project(root: Path):
         cfg["reid_models"][m]["weights"] = str(root / "weights" / f"{m}.onnx")
     cfg["detector"] = {**CFG["detector"], "name": "det", "weights": str(root / "weights" / "det.pt")}
     cfg.pop("detectors", None)
+    cfg.pop("datasets", None)
     (root / "checkpoints").mkdir()
     (root / "checkpoints" / "added.yaml").write_text("backend: onnx\nweights: added.onnx\n")
     (root / "config.yaml").write_text(yaml.safe_dump(cfg))
@@ -331,6 +332,40 @@ class StreamlitAppTest(unittest.TestCase):
         shutil.rmtree(results / "SYN__det")  # only labelled results left
         self.assertEqual(len(self.page(root, "Leaderboard").dataframe[0].value), 1)
 
+    def test_dataset_picker(self):
+        root = self.copy_project()
+        self.assertNotIn("Dataset", [s.label for s in self.page(root, "Leaderboard").sidebar.selectbox])
+        cfg = yaml.safe_load((root / "config.yaml").read_text())
+        cfg["detector"]["classes"] = {"person": [0], "boat": [8]}
+        cfg["detectors"] = {"people_only": {"weights": "p.pt"}}
+        cfg["reid_models"]["m2"]["objects"] = ["person"]
+        cfg["datasets"] = {"SEA": {"split_dir": "nowhere", "object": "boat", "eval_classes": ["boat"]}}
+        (root / "config.yaml").write_text(yaml.safe_dump(cfg))
+        at = self.page(root, "Leaderboard")
+        self.assertEqual(at.sidebar.selectbox(key="dataset").options, ["SYN (person)", "SEA (boat)"])
+        at = self.clean(at.sidebar.selectbox(key="detector").set_value("people_only").run())
+        at = self.clean(at.sidebar.selectbox(key="dataset").set_value("SEA").run())  # that detector finds no boats
+        self.assertEqual((at.sidebar.selectbox(key="detector").value, at.sidebar.selectbox(key="detector").options),
+                         ("det", ["det"]))
+        info = "".join(i.value for i in at.info)
+        self.assertIn("results/SEA__det", info)
+        self.assertIn("--dataset SEA --detector det", info)
+        # The same videos without results: every hint names this dataset.
+        cfg["datasets"]["SEA"]["split_dir"] = cfg["dataset"]["split_dir"]
+        (root / "config.yaml").write_text(yaml.safe_dump(cfg))
+        self.assertEqual(at.sidebar.selectbox(key="detector").value, "det")
+        for page in ("Video viewer", "Live replay", "Test bench"):
+            at = self.clean(at.sidebar.radio[0].set_value(page).run())
+            hints = "".join(m.value for m in [*at.info, *at.warning])
+            self.assertIn("run_benchmark.py --dataset SEA --detector det", hints, page)
+        for page in PAGES:
+            at = self.clean(at.sidebar.radio[0].set_value(page).run())
+        self.assertIn("--dataset SEA --detector det", at.code[0].value)
+        self.assertNotIn("m2", at.multiselect(key="bench_reids").options)
+        at = self.clean(at.sidebar.selectbox(key="dataset").set_value("SYN").run())
+        at = self.clean(at.sidebar.radio[0].set_value("Leaderboard").run())
+        self.assertEqual(len(at.dataframe[0].value), len(TAGS))
+
     def test_published_results_with_a_label(self):
         at = self.clean(self.app(APP))
         at = self.clean(at.sidebar.selectbox(key="detector").set_value("yolo26l_1280").run())
@@ -572,6 +607,12 @@ class UploadTest(unittest.TestCase):
         self.assertIn("results/SYN__mine", "".join(i.value for i in at.info))
         at = self.clean(at.sidebar.selectbox(key="detector").set_value("det").run())
         self.assertIn("Runs evaluated", [m.label for m in at.metric])
+
+        # One that finds only boats is added, but not listed while people are tracked.
+        at = self.clean(at.sidebar.radio[0].set_value("Models").run())
+        with mock.patch("reidbench.register.register_detector", return_value={"spec": {"classes": {"boat": [1]}}}):
+            at = self.clean(self.add(self.upload(at, "detector", "sea", "y.onnx", b"other"), "detector"))
+        self.assertIn("no person class, so it is only listed for datasets of: boat", "".join(i.value for i in at.info))
 
         at = self.clean(at.sidebar.selectbox(key="detector").set_value("mine").run())
         at = self.clean(at.sidebar.radio[0].set_value("Test videos").run())

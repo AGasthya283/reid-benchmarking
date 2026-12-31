@@ -1,4 +1,4 @@
-"""Register a person detector: load it, run it once, and write detectors/<name>.yaml next to the config.
+"""Register a detector: load it, run it once, and write detectors/<name>.yaml next to the config.
 
   python scripts/add_detector.py --name my_detector --weights weights/my_detector.pt
 """
@@ -8,10 +8,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from reidbench.config import OBJECTS  # noqa: E402
 from reidbench.register import register_detector  # noqa: E402
 
 EPILOG = """Loading a .pt file can run code, so only load files you trust.
-The person class is found by its name (person or pedestrian); give --classes if the model names it differently."""
+People, cars and boats are found by their class names. If the model names them differently, give their numbers with
+--classes and say what they are with --object."""
 
 
 def parse_args(argv=None):
@@ -20,7 +22,8 @@ def parse_args(argv=None):
     ap.add_argument("--name", required=True, help="detector name: letters, digits, '_' and '-'")
     ap.add_argument("--weights", required=True, help="Ultralytics detection model (.pt or .onnx)")
     ap.add_argument("--imgsz", type=int, default=640, help="input size (default 640)")
-    ap.add_argument("--classes", type=int, nargs="+", help="class numbers that are people")
+    ap.add_argument("--classes", type=int, nargs="+", help="class numbers of the --object")
+    ap.add_argument("--object", default="person", choices=OBJECTS, help="what --classes stands for (default person)")
     ap.add_argument("--description")
     ap.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
     ap.add_argument("--config", help="main config file (default: $REIDBENCH_CONFIG or configs/benchmark.yaml)")
@@ -33,13 +36,15 @@ def parse_args(argv=None):
 def main(argv=None) -> int:
     a = parse_args(argv)
     try:
-        r = register_detector(a.name, a.weights, imgsz=a.imgsz, classes=a.classes, description=a.description,
-                              device=a.device, config=a.config, force=a.force, trusted=a.trust)
+        r = register_detector(a.name, a.weights, imgsz=a.imgsz, classes=a.classes, obj=a.object,
+                              description=a.description, device=a.device, config=a.config, force=a.force, trusted=a.trust)
     except Exception as e:  # any loading error of a user's file: report it, write nothing
         print(f"error: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
-    people = ", ".join(f"{i} ({r['names'][i]})" for i in r["spec"]["classes"])
-    print(f"{a.name}: input {r['spec']['imgsz']}, person class {people}, device {r['device']}, "
+    classes = r["spec"]["classes"]
+    classes = classes if isinstance(classes, dict) else {"person": classes}
+    found = "; ".join(f"{o} class " + ", ".join(f"{i} ({r['names'][i]})" for i in ids) for o, ids in classes.items())
+    print(f"{a.name}: input {r['spec']['imgsz']}, {found}, device {r['device']}, "
           f"{r['ms_per_image']:.1f} ms/image")
     print(f"wrote {r['path']}")
     return 0

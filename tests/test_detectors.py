@@ -173,7 +173,7 @@ class Register(Temp):
 
     def test_person_class(self):
         for i, (names, classes, expected) in enumerate((
-                ({0: "car", 3: "Person"}, None, [3]), (["car", "PEDESTRIAN"], None, [1]), ({0: "head"}, None, [0]),
+                ({0: "tree", 3: "Person"}, None, [3]), (["tree", "PEDESTRIAN"], None, [1]), ({0: "head"}, None, [0]),
                 ({0: "a", 1: "b"}, [1], [1]))):
             with self.subTest(names):
                 self.assertEqual(self.add(f"m{i}", fake_ultralytics(names), classes=classes)["spec"]["classes"],
@@ -183,6 +183,21 @@ class Register(Temp):
             with self.assertRaisesRegex(ValueError, "classes"):
                 self.add("bad", fake_ultralytics(names), classes=classes)
         self.assertNotIn("bad.yaml", self.written())
+
+    def test_cars_and_boats(self):
+        r = self.add("coco", fake_ultralytics({0: "person", 2: "car", 7: "truck", 8: "Boat"}))
+        self.assertEqual(r["spec"]["classes"], {"person": [0], "car": [2], "boat": [8]})
+        r = self.add("sea", fake_ultralytics({0: "swimmer", 1: "ship"}))
+        self.assertEqual(r["spec"]["classes"], {"boat": [1]})
+        r = self.add("own", fake_ultralytics({0: "a", 1: "b"}), classes=[0, 1], obj="car")
+        self.assertEqual(r["spec"]["classes"], {"car": [0, 1]})
+        with self.assertRaisesRegex(ValueError, "no boat class among 0: person"):
+            self.add("bad", fake_ultralytics({0: "person", 1: "tree"}), obj="boat")
+        with self.assertRaisesRegex(ValueError, "unknown object"):
+            self.add("bad", obj="plane")
+        self.assertNotIn("sea", load_config(self.config)["detectors"])  # people are tracked by default
+        with self.assertRaisesRegex(ValueError, "already"):  # but its name is taken all the same
+            self.add("sea")
 
     def test_failures_leave_no_yaml(self):
         (self.tmp / "d.yaml").write_text("x")
@@ -319,13 +334,41 @@ class Detection(Temp):
         cache = Cache(load_config(self.config), self.tmp)
         self.assertFalse(cache.dets_current("A"))
         for stage in ("embed", "track", "eval", "report"):
-            with self.assertRaisesRegex(SystemExit, "outdated.*run_detection.py --detector base"):
+            with self.assertRaisesRegex(SystemExit, "outdated.*run_detection.py --dataset D --detector base"):
                 self.bench("--stages", stage, "--reid", "none")
         self.assertIn("[done]", self.detect())
         self.assertTrue(cache.dets_current("A"))
         self.write(detector={**DEFAULT, "classes": [1]})
         self.assertIn("[done]", self.detect())
         self.assertEqual(self.fake.YOLO.calls[-1]["classes"], [1])
+
+    def test_dataset_option_of_every_script(self):
+        from scripts import benchmark_speed, make_videos, sanity_reid
+
+        boats = {"split_dir": str(self.tmp / "gt"), "object": "boat", "sequences": ["A"]}
+        self.write(detector={**DEFAULT, "classes": {"person": [0], "boat": [8]}}, datasets={"SEA": boats})
+        self.assertIn("[done]", self.detect("--dataset", "SEA"))
+        self.assertEqual(self.fake.YOLO.calls[-1]["classes"], [8])
+        self.assertTrue((self.tmp / "cache" / "SEA" / "dets" / "base" / "A.npz").is_file())
+        self.assertFalse((self.tmp / "cache" / "D").exists())
+
+        def run(module, *args):
+            argv = ["x", "--config", str(self.config), "--dataset", "SEA", *args]
+            with mock.patch.dict(sys.modules, {"ultralytics": self.fake}), mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(module, "ROOT", self.tmp), contextlib.redirect_stdout(io.StringIO()):
+                module.main()
+
+        run(benchmark_speed, "--device", "cpu", "--frames", "1", "--reid", "none")
+        self.assertTrue((self.tmp / "results" / "SEA__base" / "speed.json").is_file())
+        tracks = self.tmp / "results" / "SEA__base" / "trackers" / "t__none" / "data" / "A.txt"
+        tracks.parent.mkdir(parents=True)
+        tracks.write_text("1,1,0,0,10,10,1,-1,-1,-1\n")
+        with mock.patch.object(make_videos, "render_sequence_video") as render:
+            run(make_videos, "--tracked")
+        self.assertEqual(render.call_args.args[1], self.tmp / "results/SEA__base/videos/t__none/A.mp4")
+        with mock.patch.object(sanity_reid, "load_sequences", return_value=[]) as load:
+            run(sanity_reid)
+        load.assert_called_once_with(Path(boats["split_dir"]), ["A"])
 
     def test_fingerprint_covers_every_setting_and_external_weights(self):
         def now():

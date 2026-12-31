@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from reidbench.config import check_name, config_path, load_config
+from reidbench.config import OBJECTS, check_name, config_path, load_config
 from reidbench.detect import load_detector
 from reidbench.gpu import GpuMonitor, resolve_device
 from reidbench.reid.backends import IMAGENET_MEAN, IMAGENET_STD, build_embedder
@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 UPLOAD_DIR = ROOT / "weights" / "uploads"
 BATCH = 8
 SUFFIXES = {"detector": (".pt", ".onnx"), "reid": (".onnx", ".pt", ".pth", ".torchscript")}
-PERSON = ("person", "pedestrian")
+OBJECT_NAMES = {"person": ("person", "pedestrian"), "car": ("car",), "boat": ("boat", "ship", "vessel")}
 
 
 def may_run_code(path) -> bool:
@@ -73,7 +73,7 @@ def _target(name: str, folder: str, section: str, config, force: bool):
     if target.exists() and not force:
         raise ValueError(f"{name!r} already exists; choose to replace it (--force on the command line) "
                          "or use another name")
-    if name in cfg.get(section, {}) and not target.exists():
+    if name in cfg["names"][section] and not target.exists():
         raise ValueError(f"{name!r} is already defined in {main_config}; choose another name")
     return target, cfg
 
@@ -198,22 +198,27 @@ def _check_onnx(path: Path, in_shape: list, out_shape: list, imgsz: int) -> None
                          "for an end-to-end model)")
 
 
-def _person_classes(names: dict, classes) -> list[int]:
+def _object_classes(names: dict, classes, obj: str) -> dict:
+    """{object: class numbers} for every object found by name; ``classes`` sets those of ``obj``."""
+    if obj not in OBJECTS:
+        raise ValueError(f"unknown object {obj!r}; choose from {', '.join(OBJECTS)}")
     listed = ", ".join(f"{i}: {n}" for i, n in list(names.items())[:20]) + (", ..." if len(names) > 20 else "")
     if classes is not None:
         classes = [int(c) for c in classes]
         if not classes or set(classes) - set(names):
             raise ValueError(f"classes {classes} are not all classes of this model ({listed})")
-        return classes
-    found = [i for i, n in names.items() if str(n).strip().lower() in PERSON]
-    if found:
+    found = {o: [i for i, n in names.items() if str(n).strip().lower() in wanted] for o, wanted in OBJECT_NAMES.items()}
+    if classes is not None:
+        found[obj] = classes
+    found = {o: ids for o, ids in found.items() if ids}
+    if len(names) == 1 and not found:
+        return {obj: list(names)}
+    if found and (obj in found or obj == "person"):
         return found
-    if len(names) == 1:
-        return list(names)
-    raise ValueError(f"no person class among {listed}: give 'classes', the class numbers that are people")
+    raise ValueError(f"no {' or '.join(OBJECTS) if obj == 'person' else obj} class among {listed}: give 'classes', the class numbers of the {obj}")
 
 
-def register_detector(name, weights, *, imgsz=640, classes=None, description=None, device="auto", config=None,
+def register_detector(name, weights, *, imgsz=640, classes=None, obj="person", description=None, device="auto", config=None,
                       force=False, trusted=False) -> dict:
     target, cfg = _target(name, "detectors", "detectors", config, force)
     path = _find_weights(weights)
@@ -235,10 +240,11 @@ def register_detector(name, weights, *, imgsz=640, classes=None, description=Non
     _check_onnx(path, in_shape, out_shape, imgsz)
     names = model.names
     names = dict(names) if isinstance(names, dict) else dict(enumerate(names))
-    classes = _person_classes(names, classes)
+    classes = _object_classes(names, classes, obj)
 
     img = np.random.default_rng(0).integers(0, 256, (480, 640, 3), np.uint8)
-    kw = dict(imgsz=imgsz, classes=classes, verbose=False, device="cuda:0" if device == "cuda" else device)
+    kw = dict(imgsz=imgsz, classes=sorted({i for ids in classes.values() for i in ids}), verbose=False,
+              device="cuda:0" if device == "cuda" else device)
     model.predict(img, **kw)  # the first call also sets the model up
     start = time.perf_counter()
     result = model.predict(img, **kw)[0]
@@ -246,6 +252,7 @@ def register_detector(name, weights, *, imgsz=640, classes=None, description=Non
     if result.boxes is None:
         raise ValueError(f"{path.name} returns no boxes, so it is not a detector")
 
-    spec = {"description": description or name, "weights": _stored_path(path), "imgsz": imgsz, "classes": classes}
+    spec = {"description": description or name, "weights": _stored_path(path), "imgsz": imgsz,
+            "classes": classes["person"] if set(classes) == {"person"} else classes}
     _write_entry(target, spec)
     return {"path": target, "spec": spec, "names": names, "device": device, "ms_per_image": ms}

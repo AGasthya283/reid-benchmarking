@@ -5,14 +5,14 @@
 Pages
   Leaderboard   benchmark results for every tracker x ReID run, speed, per-sequence view
   Video viewer  side-by-side playback of two runs on a sequence (ID colours, trails, ID switches vs GT)
-  Live replay   a MOT17 sequence streamed as a simulated camera feed, tracked online frame by frame
+  Live replay   a sequence streamed as a simulated camera feed, tracked online frame by frame
   Test bench    change tracker hyper-parameters / ReID model, re-run on chosen sequences, get
                 HOTA / IDF1 / IDSW against GT in seconds, compared with the benchmark default
   Test videos   run the full detector -> ReID -> tracker chain on a simulated test video or an
                 uploaded clip and download the annotated result
-  Models        add person detectors and ReID checkpoints by uploading their files
+  Models        add detectors and ReID checkpoints by uploading their files
 
-The detector picked in the sidebar is used by every page.
+The dataset (people, vehicles or ships) and the detector picked in the sidebar are used by every page.
 """
 from __future__ import annotations
 
@@ -53,16 +53,32 @@ NONE_COLOR = "#8c8c86"
 # not cached: a newly registered checkpoint shows up on the next rerun
 try:
     CFG = load_config()
+    DEFAULT_DATASET = CFG["dataset"]["name"]
+    dataset = st.session_state.get("dataset")
+    if dataset not in CFG["datasets"]:
+        dataset = None
+    if dataset is not None:
+        CFG = load_config(dataset=dataset)
+    if st.session_state.get("shown_dataset", CFG["dataset"]["name"]) != CFG["dataset"]["name"]:
+        st.session_state.pop("detector", None)  # start with the default detector of the new dataset
+    st.session_state["shown_dataset"] = CFG["dataset"]["name"]
     picked = st.session_state.get("detector")
-    if picked != CFG["detector"]["name"] and picked in CFG.get("detectors", {}):
-        CFG = load_config(detector=picked)
+    if picked not in CFG["detectors"]:
+        st.session_state["detector"] = CFG["detector"]["name"]
+    elif picked != CFG["detector"]["name"]:
+        CFG = load_config(detector=picked, dataset=dataset)
 except (OSError, ValueError, yaml.YAMLError) as e:
     st.error(f"Cannot load the config: {e}")
     st.stop()
 DET = CFG["detector"]["name"]
-DETECTORS = CFG.get("detectors") or {DET: CFG["detector"]}
+DETECTORS = CFG["detectors"]
+DATASET = CFG["dataset"]["name"]
+OBJECT = CFG["dataset"].get("object", "person")
+OTHER_DATASET = DATASET != DEFAULT_DATASET
+CLI = (f"--dataset {DATASET} " if OTHER_DATASET else "") + f"--detector {DET}"  # options for the scripts
+RESULTS_KEY = f"results_{DATASET}_{DET}" if OTHER_DATASET else f"results_{DET}"
 RESULT_SETS = result_sets(CFG, ROOT)
-RESULTS = st.session_state.get(f"results_{DET}")  # the choice in the sidebar
+RESULTS = st.session_state.get(RESULTS_KEY)  # the choice in the sidebar
 if RESULTS not in RESULT_SETS:
     RESULTS = next(iter(RESULT_SETS))
 RUN_DIR = RESULT_SETS[RESULTS]
@@ -93,7 +109,7 @@ def have_sequences(images=False):
     """False, with a message saying what is missing, when the page cannot work."""
     seqs = sequences()
     if not seqs:
-        st.info(f"No sequences found in `{CFG['dataset']['split_dir']}`. Get the dataset (see the README) or "
+        st.info(f"No sequences found in `{CFG['dataset']['split_dir']}`. Get the dataset and convert it with `scripts/prepare_dataset.py` (see the README), or "
                 "set `dataset.split_dir` in the config.")
     elif images and not all(s.frames for s in seqs.values()):
         st.info(f"This page shows video frames, but some sequences in `{CFG['dataset']['split_dir']}` have no images.")
@@ -210,7 +226,8 @@ def page_leaderboard():
                f"{', '.join(ds.get('eval_classes') or ['pedestrian'])} class · online results (no interpolation)")
     m = metrics()
     if not m:
-        st.info(f"No `metrics.json` in `results/{RUN_DIR.name}` yet. Run `python scripts/run_benchmark.py`; "
+        st.info(f"No `metrics.json` in `results/{RUN_DIR.name}` yet. Run "
+                f"`python scripts/run_benchmark.py {CLI}`; "
                 "pages that only need the caches work as soon as those exist.")
         others = [d for d, spec in DETECTORS.items()
                   if d != DET and any((p / "metrics.json").exists()
@@ -342,7 +359,7 @@ def page_viewer():
     if not have_sequences(images=True):
         return
     if not ready:
-        st.info("No tracking results on disk yet. Run `python scripts/run_benchmark.py`.")
+        st.info(f"No tracking results on disk yet. Run `python scripts/run_benchmark.py {CLI}`.")
         return
     c = st.columns([1, 2, 2])
     seq = c[0].selectbox("Sequence", list(ready))
@@ -398,7 +415,7 @@ def page_live():
     reids = [r for r in reid_options(tracker not in NEEDS_REID) if cached_ready(seq, r)]
     if not reids:
         st.warning("No detection / embedding / camera-motion caches for this sequence yet. "
-                   "Run `python scripts/run_benchmark.py`.")
+                   f"Run `python scripts/run_benchmark.py {CLI}`.")
         return
     reid = c[2].selectbox("ReID", reids)
     speedup = c[3].select_slider("Playback", [0.25, 0.5, 1.0, 2.0, 4.0, "max"], value=1.0)
@@ -495,7 +512,7 @@ def page_bench():
     ready = [r for r in opts if any(cached_ready(s, r) for s in scored)]
     if not ready:
         st.warning("No ReID setting has caches and ground truth ready for this tracker yet. "
-                   "Run `python scripts/run_benchmark.py`.")
+                   f"Run `python scripts/run_benchmark.py {CLI}`.")
         return
     reid = c[1].selectbox("ReID", ready, key="br",
                           help="only settings whose detections/embeddings are cached are listed")
@@ -630,7 +647,7 @@ def page_videos():
         st.error(f"Config `device: {CFG['device']}`: {e}")
         return
     st.caption("Full live chain on a video: detector → ReID → camera-motion → tracker, every frame. "
-               "Use a simulated test video (MOT17 sequences encoded as camera feeds, `scripts/make_videos.py --raw`) "
+               "Use a simulated test video (dataset sequences encoded as camera feeds, `scripts/make_videos.py --raw`) "
                f"or upload your own clip. Device: **{device}**.")
     vids = sorted((ROOT / "data" / "videos").glob("*.mp4"))
     src = st.radio("Source", ["Simulated test video", "Upload"], horizontal=True)
@@ -686,7 +703,8 @@ def page_videos():
     reid_device = embedder.device if embedder else None
     st.caption(f"Detector on **{device}**" + (f" · ReID on **{reid_device}**" if embedder else " · no ReID"))
     trk = OnlineTracker(tracker, CFG["trackers"][tracker], seq, live, reid != NO_REID, CFG["output_filter"])
-    out = ROOT / "cache" / "video_runs" / f"{path.stem}__{tracker}__{reid}__{DET}_{imgsz}.mp4"
+    of_object = "" if OBJECT == "person" else f"_{OBJECT}"
+    out = ROOT / "cache" / "video_runs" / f"{path.stem}__{tracker}__{reid}__{DET}_{imgsz}{of_object}.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
     W, H = seq.width // 2 * 2, seq.height // 2 * 2
     wr = H264Writer(out, seq.fps, W, H)
@@ -806,6 +824,9 @@ def added_report(kind):
     if added and added[0] == kind:
         del st.session_state["added"]
         st.success(f"Added `{added[1]}`.")
+        if kind == "detector" and added[1] not in DETECTORS:
+            st.info(f"It found no {OBJECT} class, so it is only listed for datasets of: "
+                    f"{', '.join(added[2]['spec']['classes'])}.")
         st.json(json.dumps(added[2], default=str))
 
 
@@ -818,13 +839,13 @@ def detector_part():
     name, up, replace, runs_code, trusted = upload_form("detector", ["pt", "onnx"])
     c = st.columns(2)
     imgsz = c[0].number_input("Image size", 160, 1920, 640, 32, key="detector_imgsz")
-    ids = c[1].text_input("Person class number (optional)", key="detector_classes",
-                          help="only needed when the model has no class called person, e.g. 0 or 0, 1")
+    ids = c[1].text_input(f"{OBJECT.capitalize()} class number (optional)", key="detector_classes",
+                          help=f"only needed when the model has no class called {OBJECT}, e.g. 0 or 0, 1")
     if st.button("Add detector", key="detector_add"):
         def run(path):
             classes = [int(x) for x in ids.replace(",", " ").split()] or None
-            return register.register_detector(name, path, imgsz=int(imgsz), classes=classes, device=CFG["device"],
-                                              force=replace, trusted=trusted)
+            return register.register_detector(name, path, imgsz=int(imgsz), classes=classes, obj=OBJECT,
+                                              device=CFG["device"], force=replace, trusted=trusted)
 
         add_model("detector", name, up, runs_code and not trusted, run)
 
@@ -861,7 +882,8 @@ def reid_part():
 
 def page_models():
     st.title("Models")
-    st.caption("Person detectors and ReID checkpoints. Preprocessing cannot be read from a ReID file: it must "
+    st.caption("Detectors and ReID checkpoints for the dataset chosen in the sidebar. People, cars and boats are found by the "
+               "detector's class names. Preprocessing cannot be read from a ReID file: it must "
                "match training, or the features will be poor without any error.")
     detector_part()
     reid_part()
@@ -869,8 +891,8 @@ def page_models():
     chosen = st.multiselect("ReID models", reid_options(), key="bench_reids", placeholder="all")
     only = f" --reid {' '.join(chosen)}" if chosen else ""
     st.caption(f"Run these to benchmark detector `{DET}` (change it in the sidebar):")
-    st.code(f"python scripts/run_detection.py --detector {DET}\n"
-            f"python scripts/run_benchmark.py --detector {DET}{only}", language="bash")
+    st.code(f"python scripts/run_detection.py {CLI}\n"
+            f"python scripts/run_benchmark.py {CLI}{only}", language="bash")
 
 
 # ------------------------------------------------------------------------------------------- main
@@ -881,14 +903,18 @@ with st.sidebar:
     st.header("ReID Benchmark Lab")
     page = st.radio("Page", list(PAGES), label_visibility="collapsed")
     st.divider()
+    if len(CFG["datasets"]) > 1:
+        st.selectbox("Dataset", list(CFG["datasets"]), key="dataset",
+                     format_func=lambda d: f"{d} ({CFG['datasets'][d].get('object', 'person')})")
     st.selectbox("Detector", list(DETECTORS), key="detector")
     if len(RESULT_SETS) > 1:
-        st.selectbox("Results", list(RESULT_SETS), key=f"results_{DET}", format_func=lambda x: x or "main",
+        st.selectbox("Results", list(RESULT_SETS), key=RESULTS_KEY, format_func=lambda x: x or "main",
                      help="results saved with --label are listed under that name; speeds may come from other computers")
     st.caption(f"Dataset `{CFG['dataset']['name']}` · detector `{DET}`")
     if any(dets_outdated(s) for s in sequences()):
         st.warning("The detections of this detector are outdated (its file or settings changed), and so may be "
-                   "its results. Run `python scripts/run_detection.py` and `run_benchmark.py` again.")
+                   "its results. Run `run_detection.py` and `run_benchmark.py` in `scripts/` with "
+                   f"`{CLI}` again.")
     if sequences():
         n_ready = {r: sum(cached_ready(s, r) for s in sequences()) for r in REID_KEYS}
         st.caption("Embedding caches: " + ", ".join(f"`{k}` {v}/{len(sequences())}" for k, v in n_ready.items()))
@@ -899,6 +925,6 @@ with st.sidebar:
         label = f" --label {RESULTS}" if RESULTS else ""
         st.warning(f"Hidden outdated runs: {', '.join(f'`{t}`' for t in outdated_runs())}. A model, its settings or "
                    f"the detections changed since. Run "
-                   f"`python scripts/run_benchmark.py --detector {DET}{label}` again.")
+                   f"`python scripts/run_benchmark.py {CLI}{label}` again.")
 
 PAGES[page]()

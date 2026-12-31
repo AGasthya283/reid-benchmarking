@@ -132,7 +132,8 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
         gpu_name = next((st["gpu"]["name"] for st in reid_stats.values() if st.get("gpu")), None)
         timed_on = f"detector run on {_devices(det_records)}, ReID on {device}"
     gpu_text = f" ({gpu_name})" if gpu_name and "cuda" in device else ""
-    L.append(f"{len(seqs)} sequences, {n_frames} frames. Metrics from `reidbench/metrics` (pedestrian class). "
+    L.append(f"{len(seqs)} sequences, {n_frames} frames. Metrics from `reidbench/metrics` "
+             f"({', '.join(cfg['dataset'].get('eval_classes') or ['pedestrian'])} class). "
              f"Hardware: {cpu}, {cfg.get('threads', 4)} CPU threads; "
              f"{timed_on}{gpu_text}.\n")
     L.append("## Main table\n")
@@ -161,7 +162,7 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
         bound = "CPU" if device == "cpu" else "GPU"
         L.append(f"**Speed columns** (from `speed.json`, measured in isolation on {speed['frames']} frames of "
                  f"{speed['sequence']}, device {device}, {speed['threads']} CPU threads): `ReID ms/crop` = model "
-                 "forward time per person crop at batch 32. `e2e FPS` = 1 / (detector + ReID on that frame's "
+                 "forward time per crop at batch 32. `e2e FPS` = 1 / (detector + ReID on that frame's "
                  f"detections + association). The detector alone takes {speed['detector_s_per_frame']:.2f} s/frame "
                  f"on this {bound}. Compare the ReID models relative to each other. "
                  f"Association-only FPS is in `results.csv`.{fallback} `-` = not measured. GPU figures cover every "

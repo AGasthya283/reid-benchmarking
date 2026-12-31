@@ -1,4 +1,4 @@
-"""Stage 1 - person detection, cached once and shared by every tracker x ReID combination.
+"""Stage 1 - detection, cached once and shared by every tracker x ReID combination.
 
 For each sequence we store ``cache/<dataset>/dets/<detector>/<seq>.npz`` with, per frame, the boxes kept by
 class-agnostic NMS at IoU 0.95 (the "loose" set TrackTrack needs to recover detections suppressed

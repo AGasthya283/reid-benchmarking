@@ -17,3 +17,36 @@ __pycache__/
 # models registered on this computer (may hold local paths)
 /configs/checkpoints/
 /configs/detectors/
+
+# No model weights, wherever they are
+*.pt
+*.pth
+*.onnx
+*.onnx.data
+*.torchscript
+*.safetensors
+*.ckpt
+*.engine
+*.tflite
+*.h5
+*.weights
+# No videos
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
+*.m4v
+*.mpg
+*.mpeg
+*.wmv
+# No GIFs or images, except approved ones. Add one line per approved file, for example: !/docs/demo.gif
+*.gif
+*.png
+*.jpg
+*.jpeg
+*.webp
+!/docs/screenshots/viewer.png
+!/docs/screenshots/live.png
+!/docs/screenshots/bench.png
+!/docs/screenshots/videos.png

@@ -163,11 +163,25 @@
   note   = {File osnet\_ain\_x1\_0\_msmt17.onnx, third-party ONNX export (Hugging Face mprib/osnet-ain-x1-0-msmt17-onnx, revision 306c3dc). Licence: MIT according to the author's weights repository (2026); the author wrote in 2022 that the pre-trained models are for research purpose only}
 }
 
+@misc{ckpt_osnet_ain_vehicle,
+  author = {{OpenVINO Open Model Zoo}},
+  title  = {vehicle-reid-0001: {OSNet-AIN} x1.0 vehicle re-identification},
+  year   = {2022},
+  note   = {File osnet\_ain\_x1\_0\_vehicle\_reid.onnx, storage version 2022.1. Licence: MIT. Trained on VeRi, VERI-Wild, CompCars and VMMRdb according to the source repository; used here for non-commercial research and education only}
+}
+
 @misc{ckpt_yolov8n,
   author = {{Ultralytics}},
   title  = {{YOLOv8n} pretrained weights},
   year   = {2023},
   note   = {File yolov8n.pt, assets release v8.4.0. Trained on COCO. Licence: AGPL-3.0}
+}
+
+@misc{ckpt_yolov8n_sdsmot,
+  author = {{AGasthya283}},
+  title  = {{YOLOv8n} trained on {SeaDronesSee} {MOT}},
+  year   = {2024},
+  note   = {File yolov8n\_sdsmot.pt, 5 epochs at 960 px with Ultralytics 8.1.5. Trained by the author of this repository and not distributed. Made with Ultralytics YOLOv8, whose licence is AGPL-3.0}
 }
 
 @misc{ckpt_yolo26,
@@ -242,4 +256,66 @@
   year    = {2015},
   doi     = {10.1007/s11263-015-0816-y},
   note    = {Dataset licence not confirmed from the official site; used here for non-commercial research and education only}
+}
+
+@inproceedings{geiger2012kitti,
+  author    = {Geiger, Andreas and Lenz, Philip and Urtasun, Raquel},
+  title     = {Are we ready for Autonomous Driving? The {KITTI} Vision Benchmark Suite},
+  booktitle = {IEEE Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages     = {3354--3361},
+  year      = {2012},
+  doi       = {10.1109/CVPR.2012.6248074},
+  note      = {Reference for the KITTI Tracking dataset. Dataset licence: CC BY-NC-SA 3.0, non-commercial}
+}
+
+@inproceedings{varga2022seadronessee,
+  author    = {Varga, Leon Amadeus and Kiefer, Benjamin and Messmer, Martin and Zell, Andreas},
+  title     = {{SeaDronesSee}: A Maritime Benchmark for Detecting Humans in Open Water},
+  booktitle = {IEEE/CVF Winter Conference on Applications of Computer Vision (WACV)},
+  pages     = {3686--3696},
+  year      = {2022},
+  doi       = {10.1109/WACV51458.2022.00374},
+  note      = {Dataset licence: CC0 1.0 Universal; code licence: MIT}
+}
+
+@article{liu2018provid,
+  author  = {Liu, Xinchen and Liu, Wu and Mei, Tao and Ma, Huadong},
+  title   = {{PROVID}: Progressive and Multimodal Vehicle Reidentification for Large-Scale Urban Surveillance},
+  journal = {IEEE Transactions on Multimedia},
+  volume  = {20},
+  number  = {3},
+  pages   = {645--658},
+  year    = {2018},
+  doi     = {10.1109/TMM.2017.2751966},
+  note    = {Reference for the VeRi dataset. Dataset terms: given on request, non-commercial purposes only}
+}
+
+@inproceedings{lou2019veriwild,
+  author    = {Lou, Yihang and Bai, Yan and Liu, Jun and Wang, Shiqi and Duan, Lingyu},
+  title     = {{VERI-Wild}: A Large Dataset and a New Method for Vehicle Re-Identification in the Wild},
+  booktitle = {IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages     = {3230--3238},
+  year      = {2019},
+  doi       = {10.1109/CVPR.2019.00335},
+  note      = {Dataset terms: given on request, non-commercial purposes only}
+}
+
+@inproceedings{yang2015compcars,
+  author    = {Yang, Linjie and Luo, Ping and Loy, Chen Change and Tang, Xiaoou},
+  title     = {A large-scale car dataset for fine-grained categorization and verification},
+  booktitle = {IEEE Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages     = {3973--3981},
+  year      = {2015},
+  doi       = {10.1109/CVPR.2015.7299023},
+  note      = {Reference for the CompCars dataset. Dataset terms: non-commercial research purposes only}
+}
+
+@inproceedings{tafazzoli2017vmmrdb,
+  author    = {Tafazzoli, Faezeh and Frigui, Hichem and Nishiyama, Keishin},
+  title     = {A Large and Diverse Dataset for Improved Vehicle Make and Model Recognition},
+  booktitle = {IEEE Conference on Computer Vision and Pattern Recognition Workshops (CVPRW)},
+  pages     = {874--881},
+  year      = {2017},
+  doi       = {10.1109/CVPRW.2017.121},
+  note      = {Reference for the VMMRdb dataset. Dataset licence: MIT}
 }

@@ -1,22 +1,44 @@
-# reid-benchmarking: MOT17 tracker x ReID grid
+# reid-benchmarking: datasets, detectors, ReID models and trackers
 threads: 4
 device: auto               # auto (GPU when available) | cpu | cuda; for detection and ReID
 
+# Default dataset (people). Choose another one with --dataset NAME or in the dashboard sidebar.
 dataset:
   name: MOT17-50
+  object: person           # person | car | boat: decides which detector classes and ReID models are used
   # MOT17 train, all 7 sequences, first 50% of each sequence's frames (2,652 frames, GT included).
   # Mirror: github.com/mikel-brostrom/boxmot/releases/download/v10.0.83/MOT17-50.zip
   split_dir: data/MOT17-50/train
   sequences: null          # null = all
   eval_classes: [pedestrian]
-  benchmark: MOT17         # evaluation rules: MOT15 | MOT16 | MOT17 | MOT20
+  benchmark: MOT17         # evaluation rules: MOT15 | MOT16 | MOT17 | MOT20 | KITTI | GENERIC
 
-# Default detector. Choose another one with --detector NAME or in the dashboard sidebar.
+# Other datasets, made with scripts/prepare_dataset.py. Their output_filter replaces values of the one below.
+datasets:
+  KITTI-train:              # vehicles: KITTI Tracking, the 21 training sequences, class Car
+    split_dir: data/KITTI-train
+    object: car
+    eval_classes: [car]
+    benchmark: KITTI        # vans, hidden and cut-off cars are neither rewarded nor punished; DontCare areas ignored
+    output_filter: {max_aspect_ratio: .inf}   # cars and boats are often wider than the limit for people
+  SeaDronesSee-val:         # ships: SeaDronesSee MOT, validation videos, class boat
+    split_dir: data/SeaDronesSee-val
+    object: boat
+    detector: yolov8n_sdsmot_960   # default detector for this dataset
+    eval_classes: [boat]
+    benchmark: GENERIC
+    output_filter: {max_aspect_ratio: .inf}
+    # Left out: SDS-00 (no boats), SDS-18 (one boat box in 1,205 frames) and SDS-21 (its boats get a new id every few
+    # frames in the ground truth, so even a perfect tracker would lose HOTA and IDF1).
+    sequences: [SDS-01, SDS-02, SDS-04, SDS-05, SDS-06, SDS-09, SDS-10, SDS-11, SDS-12, SDS-13, SDS-15, SDS-16, SDS-17,
+                SDS-19]
+
+# Default detector, unless the dataset names its own. Choose another one with --detector NAME or in the dashboard sidebar.
 detector:
   name: yolov8n_640
   weights: weights/yolov8n.pt   # COCO-pretrained Ultralytics YOLOv8 nano
   imgsz: 640
-  classes: [0]              # person
+  classes: {person: [0], car: [2], boat: [8]}   # COCO class numbers; a plain list means people
   conf: 0.10                # TrackTrack / ByteTrack-style low floor; each tracker applies its own thresholds
   nms_loose: 0.95           # loose set (TrackTrack "deleted detection" recovery)
   nms_std: 0.80             # standard set fed to every tracker
@@ -26,12 +48,18 @@ detector:
 detectors:
   yolo26l_1280:             # used for the main published grid
     weights: weights/yolo26l.pt
+    classes: {person: [0], car: [2], boat: [8]}
     imgsz: 1280
   yolo26n_960:
     weights: weights/yolo26n.pt
+    classes: {person: [0], car: [2], boat: [8]}
+    imgsz: 960
+  yolov8n_sdsmot_960:       # YOLOv8 nano trained on the SeaDronesSee MOT training videos (not downloadable)
+    weights: weights/yolov8n_sdsmot.pt
+    classes: {boat: [3]}    # 0 ignore, 1 swimmer, 2 swimmer with life jacket, 3 boat, 4 life jacket
     imgsz: 960
 
-# Appearance models. Every model sees the same detections; embeddings are cached per model.
+# Appearance models. A model with `objects` is only offered for those; the others can be tried on anything. Every model sees the same detections; embeddings are cached per model.
 # To add a checkpoint without editing this file: scripts/add_checkpoint.py (writes configs/checkpoints/<name>.yaml).
 # runtime: onnx -> PyTorch model is exported to ONNX once (parity-checked vs PyTorch) and run with
 #                  onnxruntime, so all models are timed on the same runtime.
@@ -66,6 +94,15 @@ reid_models:
     config: configs/MSMT17/sbs_R50-ibn.yml
     weights: weights/msmt_sbs_R50-ibn.pth
     input_hw: [384, 128]
+  osnet_ain_x1_0_vehicle:
+    description: "OSNet-AIN x1.0, vehicles (OpenVINO vehicle-reid-0001, ONNX)"
+    objects: [car, boat]    # trained on road vehicles only
+    backend: onnx
+    weights: weights/osnet_ain_x1_0_vehicle_reid.onnx
+    input_hw: [208, 208]
+    mean: [0.485, 0.456, 0.406]   # not documented, and without effect: the model starts by normalising each image
+    std: [0.229, 0.224, 0.225]
+    rgb: true
 
 # Tracker hyper-parameters: each tracker's published MOT17 defaults (see README for sources).
 trackers:
