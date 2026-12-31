@@ -1,4 +1,4 @@
-"""Stage 1: run the person detector once over every sequence and cache the results."""
+"""Stage 1: run the detector once over every sequence and cache the results."""
 import argparse
 import contextlib
 import json
@@ -19,13 +19,14 @@ from reidbench.gpu import GpuMonitor, gpu_text, resolve_device  # noqa: E402
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", help="default: $REIDBENCH_CONFIG or configs/benchmark.yaml")
+    ap.add_argument("--dataset", metavar="NAME", help="default: 'dataset' in the config")
     ap.add_argument("--detector", metavar="NAME", help="default: 'detector' in the config")
     ap.add_argument("--device", choices=["auto", "cpu", "cuda"], help="default: 'device' in the config")
     ap.add_argument("--seqs", nargs="*")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
     try:
-        cfg = load_config(a.config, a.detector)
+        cfg = load_config(a.config, a.detector, dataset=a.dataset)
     except ValueError as e:
         ap.error(str(e))
     device = resolve_device(a.device or cfg["device"])

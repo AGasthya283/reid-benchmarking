@@ -79,7 +79,7 @@ def stage_embed(cfg, seqs, models, device="auto", force=False):
                     if fid % 100 == 0:
                         print(f"  [{name}] {s.name} {fid}/{s.length}  "
                               f"{1000 * emb.time_s / max(emb.n_crops, 1):.1f} ms/crop", flush=True)
-            if feats is None:  # no person detected in the whole sequence
+            if feats is None:  # nothing detected in the whole sequence
                 feats = np.zeros((len(d["box"]), emb.dim or 1), np.float16)
             use = gpu.summary() if emb.device == "cuda" else None
             np.save(cache.emb(name, s.name), feats)
@@ -190,6 +190,7 @@ def stage_report(cfg, seqs):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", help="default: $REIDBENCH_CONFIG or configs/benchmark.yaml")
+    ap.add_argument("--dataset", metavar="NAME", help="default: 'dataset' in the config")
     ap.add_argument("--detector", metavar="NAME", help="default: 'detector' in the config")
     ap.add_argument("--label", metavar="NAME", help="use the results folder of this name, so that other results of "
                                                     "the same detector are kept")
@@ -201,11 +202,11 @@ def main(argv=None):
     ap.add_argument("--device", choices=["auto", "cpu", "cuda"], help="default: 'device' in the config")
     a = ap.parse_args(argv)
     try:
-        cfg = load_config(a.config, a.detector, a.label)
+        cfg = load_config(a.config, a.detector, a.label, a.dataset)
     except ValueError as e:
         ap.error(str(e))
     seqs = load_sequences(ROOT / cfg["dataset"]["split_dir"], a.seqs or cfg["dataset"].get("sequences"))
-    if a.seqs and set(a.seqs) < {s.name for s in load_sequences(ROOT / cfg["dataset"]["split_dir"],
+    if a.seqs and set(a.seqs) != {s.name for s in load_sequences(ROOT / cfg["dataset"]["split_dir"],
                                                                  cfg["dataset"].get("sequences"))}:
         cfg["subset"] = sorted(a.seqs)
     models = a.reid or (list(cfg["reid_models"]) + [NO_REID])
@@ -220,7 +221,8 @@ def main(argv=None):
     if stale and set(a.stages) - {"gmc"}:
         name = cfg["detector"]["name"]
         raise SystemExit(f"detections of {name} are outdated for {', '.join(stale)} (the detector file or its settings "
-                         f"changed): run scripts/run_detection.py --detector {name} first")
+                         f"changed): run scripts/run_detection.py --dataset {cfg['dataset']['name']} "
+                         f"--detector {name} first")
     if "gmc" in a.stages:
         stage_gmc(cfg, seqs)
     if "embed" in a.stages:

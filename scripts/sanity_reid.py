@@ -24,13 +24,14 @@ def gt_boxes(seq, fid):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", help="default: $REIDBENCH_CONFIG or configs/benchmark.yaml")
+    ap.add_argument("--dataset", metavar="NAME", help="default: 'dataset' in the config")
     ap.add_argument("--device", choices=["auto", "cuda", "cpu"], help="default: the config's device")
     ap.add_argument("--models", nargs="*")
     ap.add_argument("--gap", type=int, default=15)
     ap.add_argument("--runtime", default=None)
     a = ap.parse_args()
-    cfg = load_config(a.config)
-    seqs = load_sequences(ROOT / cfg["dataset"]["split_dir"])
+    cfg = load_config(a.config, dataset=a.dataset)
+    seqs = load_sequences(ROOT / cfg["dataset"]["split_dir"], cfg["dataset"].get("sequences"))
     for name, spec in cfg["reid_models"].items():
         if a.models and name not in a.models:
             continue
@@ -40,7 +41,8 @@ def main():
         hits = tot = 0
         same, diff = [], []
         for s in seqs:
-            if not s.frames or not (s.root / "gt" / "gt.txt").is_file():
+            if not s.frames or not (s.root / "gt" / "gt.txt").is_file() \
+                    or not (s.root / "gt" / "gt.txt").stat().st_size:
                 continue
             f1 = 1
             ids1, b1 = gt_boxes(s, f1)

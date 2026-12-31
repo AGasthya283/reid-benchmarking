@@ -1,6 +1,6 @@
 """Isolated speed benchmark (run with nothing else on the machine).
 
-Times, on real MOT17 frames / detections:
+Times, on real dataset frames / detections:
   * the detector (s/frame)
   * each ReID model at batch sizes 1, 8, 32 (ms/crop) and for the real per-frame batches
 and records GPU usage for each when running on a GPU.
@@ -100,6 +100,7 @@ def time_reid(emb, imgs, fids, frame_boxes) -> dict:
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", help="default: $REIDBENCH_CONFIG or configs/benchmark.yaml")
+    ap.add_argument("--dataset", metavar="NAME", help="default: 'dataset' in the config")
     ap.add_argument("--detector", metavar="NAME", help="default: 'detector' in the config")
     ap.add_argument("--label", metavar="NAME", help="use the results folder of this name, so that other results of "
                                                     "the same detector are kept")
@@ -110,7 +111,7 @@ def main():
     ap.add_argument("--frames", type=int, default=30)
     a = ap.parse_args()
     try:
-        cfg = load_config(a.config, a.detector, a.label)
+        cfg = load_config(a.config, a.detector, a.label, a.dataset)
     except ValueError as e:
         ap.error(str(e))
     known = cfg["reid_models"]
@@ -125,7 +126,7 @@ def main():
         print(f"{n}: weights {models.pop(n)['weights']} not found, skipped", flush=True)
     device = resolve_device(a.device or cfg["device"])
     threads = cfg.get("threads", 4)
-    seqs = load_sequences(ROOT / cfg["dataset"]["split_dir"])
+    seqs = load_sequences(ROOT / cfg["dataset"]["split_dir"], cfg["dataset"].get("sequences"))
     by_name = {s.name: s for s in seqs}
     name = a.seq or ("MOT17-04" if "MOT17-04" in by_name else seqs[0].name)
     if name not in by_name:

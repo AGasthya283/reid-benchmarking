@@ -363,7 +363,7 @@ BACKENDS = {
     "custom": CustomEmbedder,
 }
 _COMMON_KEYS = {"backend", "runtime", "onnx_path", "weights", "input_hw", "mean", "std", "scale", "rgb",
-                "batch_size", "name", "description", "source"}
+                "batch_size", "name", "description", "source", "objects"}
 _EXTRA_KEYS = {"onnx": {"output"}, "torchreid": {"arch", "num_classes"}, "fastreid": {"config"},
                "torchscript": set(), "custom": {"factory"}}
 _REQUIRED_KEYS = {"onnx": ["weights"], "torchreid": ["arch", "weights"], "fastreid": ["config", "weights"],
@@ -408,7 +408,7 @@ def build_embedder(spec: dict, threads=None, name=None, device="auto") -> Embedd
     if kind == "onnx":
         spec.pop("runtime", None)
         spec.pop("onnx_path", None)
-    for key in ("backend", "name", "description", "source"):
+    for key in ("backend", "name", "description", "source", "objects"):
         spec.pop(key, None)
     if spec.get("input_hw") is None:
         spec.pop("input_hw", None)
