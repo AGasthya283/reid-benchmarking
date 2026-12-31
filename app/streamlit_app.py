@@ -10,6 +10,9 @@ Pages
                 HOTA / IDF1 / IDSW against GT in seconds, compared with the benchmark default
   Test videos   run the full detector -> ReID -> tracker chain on a simulated test video or an
                 uploaded clip and download the annotated result
+  Models        add person detectors and ReID checkpoints by uploading their files
+
+The detector picked in the sidebar is used by every page.
 """
 from __future__ import annotations
 
@@ -31,10 +34,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from reidbench.cache import NO_REID, Cache  # noqa: E402
-from reidbench.config import load_config  # noqa: E402
+from reidbench.config import config_path, load_config  # noqa: E402
 from reidbench.data import load_sequences, write_eval_gt  # noqa: E402
 from reidbench.detect import load_dets  # noqa: E402
-from reidbench.gpu import GpuMonitor, resolve_device  # noqa: E402
+from reidbench.gpu import GpuMonitor, cpu_name, resolve_device  # noqa: E402
 from reidbench.runners import NEEDS_REID, RUNNERS, TRACKER_NAMES  # noqa: E402
 from reidbench.viz import (by_frame, draw_frame, id_switch_frames, load_gt, load_mot,  # noqa: E402
                            render_sequence_video)
@@ -50,10 +53,14 @@ NONE_COLOR = "#8c8c86"
 # not cached: a newly registered checkpoint shows up on the next rerun
 try:
     CFG = load_config()
+    picked = st.session_state.get("detector")
+    if picked != CFG["detector"]["name"] and picked in CFG.get("detectors", {}):
+        CFG = load_config(detector=picked)
 except (OSError, ValueError, yaml.YAMLError) as e:
     st.error(f"Cannot load the config: {e}")
     st.stop()
 DET = CFG["detector"]["name"]
+DETECTORS = CFG.get("detectors") or {DET: CFG["detector"]}
 RUN_DIR = ROOT / "results" / f"{CFG['dataset']['name']}__{DET}"
 CACHE = Cache(CFG, ROOT)
 SPLIT_DIR = ROOT / CFG["dataset"]["split_dir"]
@@ -111,8 +118,12 @@ def gmc_path(seq):
     return CACHE.gmc(seq)
 
 
+def dets_outdated(seq):
+    return det_path(seq).exists() and not CACHE.dets_current(seq)
+
+
 def cached_ready(seq, reid):
-    ok = det_path(seq).exists() and gmc_path(seq).exists()
+    ok = det_path(seq).exists() and not dets_outdated(seq) and gmc_path(seq).exists()
     return ok and (reid == NO_REID or CACHE.emb_current(reid, seq))
 
 
@@ -143,21 +154,33 @@ def run_tags():
     d = RUN_DIR / "trackers"
     if not d.exists():
         return []
-    return sorted(p.name for p in d.iterdir() if (p / "timing.json").exists())
+    hidden = outdated_runs()
+    return sorted(p.name for p in d.iterdir() if (p / "timing.json").exists() and p.name not in hidden)
 
 
-@st.cache_data(ttl=30)
+def outdated_runs():
+    """Runs made with a model, detections or settings that have been replaced since."""
+    dirs = sorted((RUN_DIR / "trackers").glob("*__*"))
+    return [d.name for d in dirs if CACHE.run_outdated(d, list(sequences()))]
+
+
 def metrics():
+    hidden = outdated_runs()
     p = RUN_DIR / "metrics.json"
-    return json.loads(p.read_text()) if p.exists() else {}
+    return {t: m for t, m in (json.loads(p.read_text()) if p.exists() else {}).items() if t not in hidden}
 
 
-@st.cache_data(ttl=30)
 def speed():
     p = RUN_DIR / "speed.json"
     if not p.exists():
         return None
     sp = json.loads(p.read_text())
+    # same rules as the report: not from another computer, and not of a replaced detector
+    if sp.get("cpu") != cpu_name() and any((RUN_DIR / "trackers").glob("*/inputs.json")):
+        return None
+    made, now = sp.get("detector_fingerprint"), CACHE.det_fingerprint()
+    if made and now and made != now:
+        return None
     # leave out speeds measured with another checkpoint of the same name (older files do not say)
     sp["reid"] = {k: v for k, v in sp["reid"].items() if k not in REID_KEYS or not (v or {}).get("fingerprint")
                   or CACHE.fingerprint(k) in (None, v["fingerprint"])}
@@ -185,6 +208,10 @@ def page_leaderboard():
     if not m:
         st.info(f"No `metrics.json` in `results/{RUN_DIR.name}` yet. Run `python scripts/run_benchmark.py`; "
                 "pages that only need the caches work as soon as those exist.")
+        others = [d for d in DETECTORS if (RUN_DIR.parent / f"{ds['name']}__{d}" / "metrics.json").exists()]
+        if others:
+            st.info(f"Results exist for: {', '.join(f'`{d}`' for d in others)}. Pick one as **Detector** in the "
+                    "sidebar.")
         return
     rows = []
     for tag, per in m.items():
@@ -522,15 +549,38 @@ def page_bench():
 
 
 # ----------------------------------------------------------------------------------- test videos
-@st.cache_resource
-def get_detector(name):
-    from ultralytics import YOLO
+def weights_file(spec):
+    """The weight file of a model entry, or None when the entry has none."""
+    return ROOT / spec["weights"] if spec.get("weights") else None
 
-    return YOLO(str(ROOT / "weights" / f"{name}.pt"))
+
+def file_stamp(path):
+    """Changes when the file is replaced, so that it is loaded again."""
+    if path is None:
+        return None
+    info = path.stat()
+    return info.st_mtime_ns, info.st_size
+
+
+def missing_weights(label, spec):
+    """True, with a message, when the model's file is not on this computer."""
+    path = weights_file(spec)
+    if path is None or path.is_file():
+        return False
+    st.warning(f"{label}: weights `{spec['weights']}` not found. Run `scripts/setup.sh` or upload a file on the "
+               "**Models** page.")
+    return True
+
+
+@st.cache_resource(max_entries=2)
+def get_detector(path, stamp):
+    from reidbench.detect import load_detector
+
+    return load_detector(path, trusted=True)  # configured detectors were accepted when they were added
 
 
 @st.cache_resource(max_entries=2)  # few entries: each one may hold GPU memory
-def get_embedder(reid, spec, threads, device):
+def get_embedder(reid, spec, threads, device, stamp):
     from reidbench.reid.backends import build_embedder
 
     return build_embedder(spec, threads=threads, name=reid, device=device)
@@ -588,39 +638,49 @@ def page_videos():
         up = st.file_uploader("Video file", type=["mp4", "avi", "mov", "mkv", "webm"])
         if up is not None:
             h = hashlib.sha1(up.getvalue()).hexdigest()[:12]
-            path = ROOT / "cache" / "uploads" / f"{h}_{Path(up.name).name}"
+            path = ROOT / "cache" / "uploads" / f"{h}{Path(up.name).suffix.lower()}"
             path.parent.mkdir(parents=True, exist_ok=True)
             if not path.exists():
                 path.write_bytes(up.getvalue())
-    c = st.columns(5)
+    det = CFG["detector"]
+    c = st.columns(4)
     tracker = c[0].selectbox("Tracker", TRACKERS, format_func=TRACKER_NAMES.get, key="vt")
     reid = c[1].selectbox("ReID", reid_options(tracker not in NEEDS_REID), key="vr")
-    det_name = c[2].selectbox("Detector", ["yolo26n", "yolo26l"],
-                              help="yolo26n is the smaller, faster model; the benchmark uses yolo26l @1280")
-    imgsz = c[3].select_slider("Detector size", [640, 960, 1280], value=960)
-    max_frames = c[4].number_input("Max frames", 10, 3000, 150, 10)
+    # an ONNX file may have a fixed size, which would silently replace any other choice
+    sizes = {det["imgsz"]} if str(det.get("weights")).lower().endswith(".onnx") else {320, 640, 960, 1280, det["imgsz"]}
+    imgsz = c[2].selectbox("Detector size", sorted(sizes), index=sorted(sizes).index(det["imgsz"]), key=f"imgsz_{DET}")
+    max_frames = c[3].number_input("Max frames", 10, 3000, 150, 10)
+    st.caption(f"Detector `{DET}` (change it in the sidebar)")
     if reid is None:
         st.warning(f"{TRACKER_NAMES[tracker]} needs a ReID model and none is registered.")
         return
-    if path is None or not st.button("Run tracking", type="primary"):
+    if not det.get("weights"):
+        st.warning(f"Detector `{DET}` has no `weights` entry in the config.")
+        return
+    missing = missing_weights(f"Detector `{DET}`", det)
+    if reid != NO_REID:
+        missing = missing_weights(f"ReID `{reid}`", CFG["reid_models"][reid]) or missing
+    if not st.button("Run tracking", type="primary") or path is None or missing:
         return
     seq = VideoSequence.from_file(path, max_frames=int(max_frames))
     try:
-        detector = get_detector(det_name)
+        weights = weights_file(det)
+        detector = get_detector(str(weights), file_stamp(weights))
         embedder = None
         if reid != NO_REID:
-            embedder = get_embedder(reid, CFG["reid_models"][reid], CFG.get("threads"), device)
+            spec = CFG["reid_models"][reid]
+            embedder = get_embedder(reid, spec, CFG.get("threads"), device, file_stamp(weights_file(spec)))
     except Exception as e:  # missing package or weights, unsupported checkpoint, out of GPU memory
         st.error(f"Could not load the models: {type(e).__name__}: {e}")
         return
     live = LiveSource(detector,
-                      dict(imgsz=imgsz, conf=CFG["detector"]["conf"], iou=CFG["detector"]["nms_loose"], classes=[0],
+                      dict(imgsz=imgsz, conf=det["conf"], iou=det["nms_loose"], classes=list(det.get("classes", [0])),
                            max_det=1000, agnostic_nms=True, device=device),
-                      embedder, std_iou=CFG["detector"]["nms_std"])
+                      embedder, std_iou=det["nms_std"])
     reid_device = embedder.device if embedder else None
     st.caption(f"Detector on **{device}**" + (f" · ReID on **{reid_device}**" if embedder else " · no ReID"))
     trk = OnlineTracker(tracker, CFG["trackers"][tracker], seq, live, reid != NO_REID, CFG["output_filter"])
-    out = ROOT / "cache" / "video_runs" / f"{path.stem}__{tracker}__{reid}__{det_name}{imgsz}.mp4"
+    out = ROOT / "cache" / "video_runs" / f"{path.stem}__{tracker}__{reid}__{DET}_{imgsz}.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
     W, H = seq.width // 2 * 2, seq.height // 2 * 2
     wr = H264Writer(out, seq.fps, W, H)
@@ -673,20 +733,161 @@ def cv2_resize(im, W, H):
     return im if (im.shape[1], im.shape[0]) == (W, H) else cv2.resize(im, (W, H))
 
 
+# ---------------------------------------------------------------------------------------- models
+REID_TYPES = {"Auto": None, "ONNX": "onnx", "TorchScript": "torchscript", "torchreid architecture": "torchreid"}
+
+
+def model_table(models, folder):
+    added = config_path().parent / folder
+    rows = []
+    for name, spec in models.items():
+        path = weights_file(spec)
+        rows.append({"Name": name, "Source": "added" if (added / f"{name}.yaml").is_file() else "built-in",
+                     "Weights": "not needed" if path is None else "present" if path.is_file() else "missing"})
+    st.dataframe(pd.DataFrame(rows, columns=["Name", "Source", "Weights"]), hide_index=True)
+
+
+def upload_form(kind, types):
+    """The fields both uploads share. Returns (name, file, replace, may the file run code, trusted)."""
+    from reidbench import register
+
+    name = st.text_input("Name", key=f"{kind}_name", help="letters, digits, '_' and '-'").strip()
+    up = st.file_uploader("File", type=types, key=f"{kind}_file")
+    st.caption("Only upload models from sources you trust.")
+    # only the suffix of the browser's file name is used
+    runs_code = up is not None and register.may_run_code(Path("upload" + Path(up.name).suffix))
+    trusted = False
+    if runs_code:
+        # keyed on the content, so another file has to be trusted again
+        digest = hashlib.sha256(up.getvalue()).hexdigest()[:12]
+        trusted = st.checkbox("I trust this file: loading it can run code on this computer",
+                              key=f"{kind}_trust_{digest}")
+    replace = st.checkbox("Replace existing", key=f"{kind}_replace",
+                          help="replace an added model of the same name; built-in names cannot be replaced")
+    return name, up, replace, runs_code, trusted
+
+
+def add_model(kind, name, up, refused, register_model):
+    """Save the upload and register it; on failure the saved file is removed again."""
+    from reidbench import register
+
+    if not name or up is None:
+        st.error("Give a name and choose a file.")
+        return
+    if refused:
+        st.error("Tick the trust box to load this file, or upload an ONNX file.")
+        return
+    before = set((register.UPLOAD_DIR / kind).glob("*"))  # the same file may already be in use
+    path = None
+    try:
+        with st.spinner("Loading and checking the model ..."):
+            path = register.save_upload(name, up.name, up.getvalue(), kind)
+            result = register_model(path)
+    except Exception as e:  # any error from a user's file: show it, keep the page working
+        used = [weights_file(spec) for spec in [*DETECTORS.values(), *CFG["reid_models"].values()]]
+        if path is not None and path not in before and path not in used:
+            path.unlink(missing_ok=True)
+        st.error(f"Could not add the model: {type(e).__name__}: {e}")
+        return
+    st.cache_resource.clear()
+    st.cache_data.clear()
+    st.session_state["added"] = (kind, name, result)
+    st.rerun()  # so that the sidebar and the tables list it
+
+
+def added_report(kind):
+    added = st.session_state.get("added")
+    if added and added[0] == kind:
+        del st.session_state["added"]
+        st.success(f"Added `{added[1]}`.")
+        st.json(json.dumps(added[2], default=str))
+
+
+def detector_part():
+    from reidbench import register
+
+    st.subheader("Detector")
+    model_table(DETECTORS, "detectors")
+    added_report("detector")
+    name, up, replace, runs_code, trusted = upload_form("detector", ["pt", "onnx"])
+    c = st.columns(2)
+    imgsz = c[0].number_input("Image size", 160, 1920, 640, 32, key="detector_imgsz")
+    ids = c[1].text_input("Person class number (optional)", key="detector_classes",
+                          help="only needed when the model has no class called person, e.g. 0 or 0, 1")
+    if st.button("Add detector", key="detector_add"):
+        def run(path):
+            classes = [int(x) for x in ids.replace(",", " ").split()] or None
+            return register.register_detector(name, path, imgsz=int(imgsz), classes=classes, device=CFG["device"],
+                                              force=replace, trusted=trusted)
+
+        add_model("detector", name, up, runs_code and not trusted, run)
+
+
+def reid_part():
+    from reidbench import register
+
+    st.subheader("ReID")
+    model_table(CFG["reid_models"], "checkpoints")
+    added_report("reid")
+    name, up, replace, runs_code, trusted = upload_form("reid", ["onnx", "pt", "pth", "torchscript"])
+    c = st.columns(3)
+    backend = REID_TYPES[c[0].selectbox("Type", list(REID_TYPES), key="reid_type")]
+    normalise = c[1].selectbox("Normalisation", ["ImageNet", "none"], key="reid_norm")
+    order = c[2].selectbox("Channel order", ["RGB", "BGR"], key="reid_order")
+    arch = None
+    if backend == "torchreid":
+        arch = st.text_input("Architecture", key="reid_arch", placeholder="osnet_x1_0").strip() or None
+    c = st.columns(2)
+    h = c[0].number_input("Input height", 16, 1024, None, key="reid_h", placeholder="default")
+    w = c[1].number_input("Input width", 16, 1024, None, key="reid_w", placeholder="default")
+    if st.button("Add ReID model", key="reid_add"):
+        def run(path):
+            if (h is None) != (w is None):
+                raise ValueError("give both input height and width, or neither")
+            none = normalise == "none"
+            return register.register_reid(name, path, backend=backend, arch=arch,
+                                          input_hw=None if h is None else [int(h), int(w)],
+                                          mean=[0.0] * 3 if none else None, std=[1.0] * 3 if none else None,
+                                          rgb=order == "RGB", device=CFG["device"], force=replace)
+
+        add_model("reid", name, up, runs_code and not trusted, run)
+
+
+def page_models():
+    st.title("Models")
+    st.caption("Person detectors and ReID checkpoints. Preprocessing cannot be read from a ReID file: it must "
+               "match training, or the features will be poor without any error.")
+    detector_part()
+    reid_part()
+    st.subheader("Benchmark")
+    chosen = st.multiselect("ReID models", reid_options(), key="bench_reids", placeholder="all")
+    only = f" --reid {' '.join(chosen)}" if chosen else ""
+    st.caption(f"Run these to benchmark detector `{DET}` (change it in the sidebar):")
+    st.code(f"python scripts/run_detection.py --detector {DET}\n"
+            f"python scripts/run_benchmark.py --detector {DET}{only}", language="bash")
+
+
 # ------------------------------------------------------------------------------------------- main
 PAGES = {"Leaderboard": page_leaderboard, "Video viewer": page_viewer, "Live replay": page_live,
-         "Test bench": page_bench, "Test videos": page_videos}
+         "Test bench": page_bench, "Test videos": page_videos, "Models": page_models}
 
 with st.sidebar:
     st.header("ReID Benchmark Lab")
     page = st.radio("Page", list(PAGES), label_visibility="collapsed")
     st.divider()
+    st.selectbox("Detector", list(DETECTORS), key="detector")
     st.caption(f"Dataset `{CFG['dataset']['name']}` · detector `{DET}`")
+    if any(dets_outdated(s) for s in sequences()):
+        st.warning("The detections of this detector are outdated (its file or settings changed), and so may be "
+                   "its results. Run `python scripts/run_detection.py` and `run_benchmark.py` again.")
     if sequences():
         n_ready = {r: sum(cached_ready(s, r) for s in sequences()) for r in REID_KEYS}
         st.caption("Embedding caches: " + ", ".join(f"`{k}` {v}/{len(sequences())}" for k, v in n_ready.items()))
     else:
         st.caption("Dataset not found on this machine.")
     st.caption(f"Evaluated runs: {len(metrics())}")
+    if outdated_runs():
+        st.warning(f"Hidden outdated runs: {', '.join(f'`{t}`' for t in outdated_runs())}. A model, its settings or "
+                   f"the detections changed since. Run `python scripts/run_benchmark.py --detector {DET}` again.")
 
 PAGES[page]()

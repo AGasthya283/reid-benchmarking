@@ -1,4 +1,5 @@
 """Runs every page of the Streamlit app: as committed, and with a tiny dataset, caches and results in a temp dir."""
+import contextlib
 import importlib.util
 import json
 import os
@@ -16,12 +17,15 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from test_checkpoints import write_onnx  # noqa: E402
+from reidbench.gpu import cpu_name  # noqa: E402
 from test_trackers import CFG, MISSING, scene  # noqa: E402
 
 APP = ROOT / "app" / "streamlit_app.py"
-PAGES = ["Leaderboard", "Video viewer", "Live replay", "Test bench", "Test videos"]
+PAGES = ["Leaderboard", "Video viewer", "Live replay", "Test bench", "Test videos", "Models"]
 MISSING_APP = MISSING + [m for m in ("streamlit", "pandas", "altair", "torch", "torchvision")
                          if importlib.util.find_spec(m) is None]
+UPLOAD_LIBS = [m for m in ("onnx", "onnxruntime") if importlib.util.find_spec(m) is None]
 SEQ, TAGS = "SYN-01", ["deepocsort__m1", "fasttracker__none"]
 MODELS = ["m1", "m2", "m3", "m4", "m5"]  # plus one from checkpoints/
 GPU = {"name": "Test GPU", "samples": 3, "util_mean": 50.0, "util_max": 60.0, "vram_peak_mb": 900.0,
@@ -58,7 +62,12 @@ def make_project(root: Path):
 
     cfg = {**CFG, "device": "cpu", "reid_models": {m: {"backend": "onnx", "weights": f"{m}.onnx"} for m in MODELS}}
     cfg["dataset"] = {**CFG["dataset"], "name": "SYN", "split_dir": str(root / "dataset")}
-    cfg["detector"] = {**CFG["detector"], "name": "det"}
+    (root / "weights").mkdir()
+    (root / "weights" / "det.pt").write_bytes(b"weights")
+    for m in MODELS:
+        cfg["reid_models"][m]["weights"] = str(root / "weights" / f"{m}.onnx")
+    cfg["detector"] = {**CFG["detector"], "name": "det", "weights": str(root / "weights" / "det.pt")}
+    cfg.pop("detectors", None)
     (root / "checkpoints").mkdir()
     (root / "checkpoints" / "added.yaml").write_text("backend: onnx\nweights: added.onnx\n")
     (root / "config.yaml").write_text(yaml.safe_dump(cfg))
@@ -100,6 +109,13 @@ class FakeMonitor:
         return GPU
 
 
+class FakeEmbedder:
+    device, dim, time_s, n_crops = "cpu", 4, 0.0, 0
+
+    def __call__(self, img, boxes):
+        return np.ones((len(boxes), 4), np.float32) / 2
+
+
 class FakeWriter:
     """Stands in for the ffmpeg writer."""
 
@@ -119,9 +135,12 @@ def fake_ultralytics():
 
     class YOLO:
         calls = []
+        loaded = []
+        task = "detect"
+        names = {0: "person", 1: "car"}
 
-        def __init__(self, path):
-            pass
+        def __init__(self, path, **kw):
+            YOLO.loaded.append(str(path))
 
         def predict(self, img, **kw):
             YOLO.calls.append(kw)
@@ -129,6 +148,22 @@ def fake_ultralytics():
             return [types.SimpleNamespace(boxes=boxes)]
 
     return types.SimpleNamespace(YOLO=YOLO)
+
+
+@contextlib.contextmanager
+def installed(module):
+    """Put a fake ultralytics in place. Unlike patch.dict on sys.modules, this keeps what was imported meanwhile
+    (torch cannot import some of its modules twice)."""
+    missing = object()
+    old = sys.modules.get("ultralytics", missing)
+    sys.modules["ultralytics"] = module
+    try:
+        yield module
+    finally:
+        if old is missing:
+            del sys.modules["ultralytics"]
+        else:
+            sys.modules["ultralytics"] = old
 
 
 @unittest.skipIf(MISSING_APP, f"app dependencies not installed: {MISSING_APP}")
@@ -176,6 +211,14 @@ class StreamlitAppTest(unittest.TestCase):
             with self.subTest(page):
                 self.clean(at.sidebar.radio[0].set_value(page).run())
 
+    def test_repo_default_is_the_nano_detector(self):
+        from reidbench.config import load_config
+
+        cfg = load_config(ROOT / "configs" / "benchmark.yaml")
+        self.assertEqual(cfg["detector"]["name"], "yolov8n_640")
+        large = cfg["detectors"]["yolo26l_1280"]
+        self.assertEqual((large["imgsz"], large["conf"], large["classes"]), (1280, cfg["detector"]["conf"], [0]))
+
     def test_missing_dataset_results_and_caches(self):
         cfg = yaml.safe_load((self.project / "config.yaml").read_text())
         cfg["dataset"] = {**cfg["dataset"], "name": "ABSENT", "split_dir": str(self.project / "absent")}
@@ -185,7 +228,7 @@ class StreamlitAppTest(unittest.TestCase):
         for page in PAGES:
             with self.subTest(page):
                 self.clean(at.sidebar.radio[0].set_value(page).run())
-                if page != "Test videos":
+                if page not in ("Test videos", "Models"):  # these two work without a dataset
                     self.assertTrue(at.info)
 
     def test_leaderboard(self):
@@ -196,7 +239,7 @@ class StreamlitAppTest(unittest.TestCase):
 
     def test_video_viewer(self):
         at = self.project_app("Video viewer")
-        self.assertEqual(len(at.selectbox), 3)
+        self.assertEqual(len(at.main.selectbox), 3)
         with mock.patch("reidbench.viz.H264Writer", FakeWriter):
             self.clean(at.main.radio[0].set_value("Render MP4").run())
         self.assertTrue((self.project / "results" / "SYN__det" / "videos" / TAGS[0] / f"{SEQ}.mp4").exists())
@@ -205,11 +248,11 @@ class StreamlitAppTest(unittest.TestCase):
         tracks = self.project / "results" / "SYN__det" / "trackers" / TAGS[0] / "data" / f"{SEQ}.txt"
         self.addCleanup(tracks.write_text, tracks.read_text())
         tracks.unlink()
-        self.assertEqual(len(self.project_app("Video viewer").selectbox[1].options), 1)
+        self.assertEqual(len(self.project_app("Video viewer").main.selectbox[1].options), 1)
 
     def test_live_replay(self):
         at = self.project_app("Live replay")
-        self.assertEqual(at.selectbox[2].options, ["m1", "none"])
+        self.assertEqual(at.main.selectbox[2].options, ["m1", "none"])
         at.select_slider[0].set_value("max")
         at = self.click(at, "Start stream")
         self.assertEqual([s.value for s in at.success], ["Stream finished."])
@@ -218,7 +261,7 @@ class StreamlitAppTest(unittest.TestCase):
         record = next((self.project / "cache" / "SYN" / "emb").rglob("*.json"))
         self.addCleanup(record.write_text, record.read_text())
         record.write_text(json.dumps({"fingerprint": "x", "boxes": "changed"}))
-        self.assertEqual(self.project_app("Live replay").selectbox[2].options, ["none"])
+        self.assertEqual(self.project_app("Live replay").main.selectbox[2].options, ["none"])
 
     def test_bench(self):
         at = self.click(self.project_app("Test bench"), "Run & evaluate")
@@ -228,7 +271,7 @@ class StreamlitAppTest(unittest.TestCase):
         for device in ("cpu", "cuda"):
             with self.subTest(device):
                 fake = fake_ultralytics()
-                with mock.patch.dict(sys.modules, {"ultralytics": fake}), \
+                with installed(fake), \
                         mock.patch("reidbench.gpu.resolve_device", return_value=device), \
                         mock.patch("reidbench.gpu.GpuMonitor", FakeMonitor), \
                         mock.patch("reidbench.viz.H264Writer", FakeWriter):
@@ -241,6 +284,263 @@ class StreamlitAppTest(unittest.TestCase):
                 self.assertIn(f"detector on {device}", at.success[0].value)
                 self.assertEqual(fake.YOLO.calls[0]["device"], device)
                 self.assertEqual("GPU usage" in [s.value for s in at.subheader], device == "cuda")
+
+    def test_default_detector_without_results_names_the_ones_with_results(self):
+        at = self.clean(self.app(APP))
+        default = at.sidebar.selectbox(key="detector").value
+        self.assertEqual(default, "yolov8n_640")
+        info = "".join(i.value for i in at.info)
+        self.assertIn(f"results/MOT17-50__{default}", info)
+        self.assertIn("Results exist for: `yolo26l_1280`", info)
+        at = self.clean(at.sidebar.selectbox(key="detector").set_value("yolo26l_1280").run())
+        self.assertIn("Runs evaluated", [m.label for m in at.metric])
+        self.assertNotIn("Results exist for", "".join(i.value for i in at.info))
+
+    def test_first_reid_model_is_preselected(self):
+        at = self.clean(self.app(APP))
+        at = self.clean(at.sidebar.radio[0].set_value("Test videos").run())
+        self.assertEqual(at.selectbox(key="vr").value, "osnet_ain_x1_0_msmt17")
+        self.assertIn("none", at.selectbox(key="vr").options)
+
+    def test_models_page(self):
+        at = self.project_app("Models")
+        detectors, reids = (d.value for d in at.dataframe)
+        self.assertEqual(detectors.values.tolist(), [["det", "built-in", "present"]])
+        self.assertEqual(reids.set_index("Name").loc["added"].tolist(), ["added", "missing"])
+        self.assertIn("scripts/run_benchmark.py --detector det", at.code[0].value)
+        at.multiselect(key="bench_reids").set_value(["m1", "none"])
+        self.assertIn("--detector det --reid m1 none", self.clean(at.run()).code[0].value)
+
+    def test_missing_weights(self):
+        root = self.copy_project()
+        (root / "weights" / "det.pt").unlink()
+        fake = fake_ultralytics()
+        with installed(fake):
+            at = self.page(root, "Test videos")
+        warnings = "".join(w.value for w in at.warning)
+        self.assertIn("Detector `det`: weights", warnings)
+        self.assertIn("ReID `m1`: weights", warnings)
+        self.assertIn("scripts/setup.sh", warnings)
+        at = self.click(at, "Run tracking")
+        self.assertEqual(len(at.success), 0)
+        self.assertEqual(fake.YOLO.loaded, [])
+
+    def test_outdated_detections_are_flagged_and_not_used(self):
+        root = self.copy_project()
+        record = root / "cache" / "SYN" / "dets" / "det" / f"{SEQ}.json"
+        record.write_text(json.dumps({"fingerprint": "made-with-another-file"}))
+        at = self.page(root, "Live replay")
+        self.assertIn("outdated", "".join(w.value for w in at.sidebar.warning))
+        self.assertEqual(len(at.main.selectbox), 2)  # nothing left to replay, so no ReID choice
+
+    def test_replaced_detector_file_is_loaded_again(self):
+        root = self.copy_project()
+        fake = fake_ultralytics()
+        with installed(fake), mock.patch("reidbench.viz.H264Writer", FakeWriter):
+            at = self.page(root, "Test videos")
+            at.selectbox(key="vr").set_value("none")
+            for _ in range(2):
+                at = self.click(at, "Run tracking")
+            self.assertEqual(len(fake.YOLO.loaded), 1)
+            (root / "weights" / "det.pt").write_bytes(b"other weights")
+            self.click(at, "Run tracking")
+        self.assertEqual(len(fake.YOLO.loaded), 2)
+
+    def test_replaced_reid_file_is_loaded_again(self):
+        root = self.copy_project()
+        (root / "weights" / "m1.onnx").write_bytes(b"weights")
+        with installed(fake_ultralytics()), mock.patch("reidbench.viz.H264Writer", FakeWriter), \
+                mock.patch("reidbench.reid.backends.build_embedder", side_effect=RuntimeError("stop")) as build:
+            at = self.page(root, "Test videos")
+            at.selectbox(key="vr").set_value("m1")
+            next(b for b in at.button if "Run tracking" in b.label).click().run()
+            build.side_effect = lambda *a, **k: FakeEmbedder()
+            for expected in (2, 2):
+                at = self.click(at, "Run tracking")
+                self.assertEqual(build.call_count, expected)
+            (root / "weights" / "m1.onnx").write_bytes(b"other weights")
+            self.click(at, "Run tracking")
+        self.assertEqual(build.call_count, 3)
+
+    def test_fixed_size_of_an_onnx_detector(self):
+        root = self.copy_project()
+        cfg = yaml.safe_load((root / "config.yaml").read_text())
+        weights = Path(cfg["detector"]["weights"]).with_suffix(".onnx")
+        weights.write_bytes(b"x")
+        cfg["detector"]["weights"] = str(weights)
+        sizes = self.page(root, "Test videos").selectbox(key="imgsz_det").options
+        self.assertGreater(len(sizes), 1)
+        (root / "config.yaml").write_text(yaml.safe_dump(cfg))
+        self.assertEqual(self.page(root, "Test videos").selectbox(key="imgsz_det").options,
+                         [str(cfg["detector"]["imgsz"])])
+
+    def test_runs_of_a_replaced_model_are_hidden(self):
+        from reidbench.cache import Cache
+        from reidbench.config import load_config
+
+        root = self.copy_project()
+        (root / "weights" / "m1.onnx").write_bytes(b"weights")
+        cache = Cache(load_config(root / "config.yaml"), root)
+        run = root / "results" / "SYN__det" / "trackers" / TAGS[0]
+        (run / "inputs.json").write_text(json.dumps(cache.run_inputs("deepocsort", "m1", [SEQ])))
+        at = self.page(root, "Leaderboard")
+        self.assertEqual(len(at.sidebar.warning), 0)
+        self.assertEqual(set(at.dataframe[0].value["ReID"]), {"m1", "none"})
+        (root / "weights" / "m1.onnx").write_bytes(b"other weights")
+        at = self.page(root, "Leaderboard")
+        self.assertIn(TAGS[0], at.sidebar.warning[0].value)
+        self.assertEqual(set(at.dataframe[0].value["ReID"]), {"none"})  # its inputs are not recorded, so it stays
+        # also when a later benchmark has dropped the run from metrics.json
+        metrics = root / "results" / "SYN__det" / "metrics.json"
+        metrics.write_text(json.dumps({t: m for t, m in json.loads(metrics.read_text()).items() if t != TAGS[0]}))
+        at = self.page(root, "Video viewer")
+        self.assertIn(TAGS[0], at.sidebar.warning[0].value)
+        self.assertEqual(len(at.main.selectbox[1].options), 1)
+        # with neither the weights nor a record of them, there is nothing to compare
+        (root / "weights" / "m1.onnx").unlink()
+        self.assertEqual(len(self.page(root, "Leaderboard").sidebar.warning), 0)
+
+    def test_speed_of_a_replaced_detector_or_another_computer_is_not_shown(self):
+        root = self.copy_project()
+        run = root / "results" / "SYN__det"
+        speed = json.loads((run / "speed.json").read_text())
+
+        def shown(**changes):
+            (run / "speed.json").write_text(json.dumps({**speed, **changes}))
+            return any("Speed" in s.value for s in self.page(root, "Leaderboard").subheader)
+
+        self.assertTrue(shown())
+        self.assertFalse(shown(detector_fingerprint="old"))
+        (run / "trackers" / TAGS[1] / "inputs.json").write_text("{}")  # a run made on this computer
+        self.assertFalse(shown(cpu="another"))
+        self.assertTrue(shown(cpu=cpu_name()))
+
+    def copy_project(self):
+        """For tests that add files. The config still points at the dataset of the shared project."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve() / "project"
+        shutil.copytree(self.project, root)
+        config = root / "config.yaml"
+        config.write_text(config.read_text().replace(str(self.project / "weights"), str(root / "weights")))
+        return root
+
+    def page(self, root, name):
+        at = self.app(root / "app" / APP.name, root / "config.yaml")
+        return self.clean(at.sidebar.radio[0].set_value(name).run())
+
+
+@unittest.skipIf(MISSING_APP + UPLOAD_LIBS, f"upload dependencies not installed: {MISSING_APP + UPLOAD_LIBS}")
+class UploadTest(unittest.TestCase):
+    setUpClass = classmethod(StreamlitAppTest.setUpClass.__func__)
+    app, clean = StreamlitAppTest.app, StreamlitAppTest.clean
+    copy_project, page = StreamlitAppTest.copy_project, StreamlitAppTest.page
+
+    def setUp(self):
+        StreamlitAppTest.setUp(self)
+        self.root = self.copy_project()
+        self.uploads = self.root / "weights" / "uploads"
+        self.fake = fake_ultralytics()
+        for patch in (mock.patch("reidbench.register.UPLOAD_DIR", self.uploads), installed(self.fake)):
+            patch.__enter__()
+            self.addCleanup(patch.__exit__, None, None, None)
+
+    def uploaded(self):
+        return [p for p in self.uploads.rglob("*") if p.is_file()]
+
+    def upload(self, at, kind, name, filename, data, replace=False):
+        at.text_input(key=f"{kind}_name").set_value(name)
+        at.file_uploader(key=f"{kind}_file").set_value((filename, data, "application/octet-stream"))
+        at.checkbox(key=f"{kind}_replace").set_value(replace)
+        return at.run()
+
+    def add(self, at, kind):
+        return at.button(key=f"{kind}_add").click().run()
+
+    def onnx_bytes(self, **kw):
+        return Path(write_onnx(self.root / "source.onnx", **kw)).read_bytes()
+
+    def trust_boxes(self, at, kind):
+        return [c for c in at.checkbox if (c.key or "").startswith(f"{kind}_trust")]
+
+    def test_reid_upload_then_replace(self):
+        at = self.upload(self.page(self.root, "Models"), "reid", "mine", "x.onnx", self.onnx_bytes())
+        self.assertEqual(self.trust_boxes(at, "reid"), [])
+        at = self.clean(self.add(at, "reid"))
+        self.assertEqual([x.value for x in at.success], ["Added `mine`."])
+        self.assertTrue((self.root / "checkpoints" / "mine.yaml").is_file())
+        self.assertEqual(at.dataframe[1].value.set_index("Name").loc["mine"].tolist(), ["added", "present"])
+        first = self.uploaded()
+        self.assertEqual(len(first), 1)
+        self.assertIn("mine", at.multiselect(key="bench_reids").options)
+        at = self.clean(at.sidebar.radio[0].set_value("Test videos").run())
+        self.assertIn("mine", at.selectbox(key="vr").options)
+
+        # the same name without the replace box: refused, and the file in use stays
+        at = self.clean(at.sidebar.radio[0].set_value("Models").run())
+        for data in (self.onnx_bytes(), self.onnx_bytes(scale=2.0)):
+            at = self.add(self.upload(at, "reid", "mine", "x.onnx", data), "reid")
+            self.assertIn("Could not add the model", at.error[0].value)
+            self.assertEqual(self.uploaded(), first)
+        at = self.clean(self.add(self.upload(at, "reid", "mine", "x.onnx", self.onnx_bytes(scale=2.0), True), "reid"))
+        self.assertEqual([x.value for x in at.success], ["Added `mine`."])
+        self.assertEqual(len(self.uploaded()), 2)
+
+    def test_bad_file_leaves_nothing(self):
+        for kind, folder in (("reid", "checkpoints"), ("detector", "detectors")):
+            with self.subTest(kind):
+                if kind == "detector":
+                    self.fake.YOLO.task = "classify"
+                at = self.upload(self.page(self.root, "Models"), kind, "broken", "x.onnx", b"not a model")
+                at = self.add(at, kind)
+                self.assertEqual([e.value for e in at.exception], [])
+                self.assertIn("Could not add the model", at.error[0].value)
+                self.assertFalse((self.root / folder / "broken.yaml").exists())
+                self.assertEqual(self.uploaded(), [])
+                self.assertEqual(len(at.dataframe), 2)
+
+    def test_code_running_file_needs_trust(self):
+        at = self.upload(self.page(self.root, "Models"), "detector", "mine", "../x.PT", b"weights")
+        at = self.add(at, "detector")
+        self.assertIn("Tick the trust box", at.error[0].value)
+        self.assertEqual(self.uploaded(), [])
+        self.assertEqual(self.fake.YOLO.loaded, [])
+        self.assertFalse((self.root / "detectors").exists())
+        self.trust_boxes(at, "detector")[0].check()
+        at = self.clean(self.add(at.run(), "detector"))
+        self.assertEqual([x.value for x in at.success], ["Added `mine`."])
+        self.assertEqual([p.parent for p in self.uploaded()], [self.uploads / "detector"])
+
+        for name in ("x.pth", "x.torchscript"):
+            at = self.upload(at, "reid", "other", name, b"weights")
+            self.assertEqual(len(self.trust_boxes(at, "reid")), 1)
+
+    def test_detector_upload_and_switching(self):
+        at = self.upload(self.page(self.root, "Models"), "detector", "mine", "x.onnx", b"weights")
+        at.number_input(key="detector_imgsz").set_value(800)
+        at.text_input(key="detector_classes").set_value("0, 1")
+        at = self.clean(self.add(at.run(), "detector"))
+        self.assertEqual(at.sidebar.selectbox(key="detector").options, ["det", "mine"])
+        weights = self.uploaded()[0]
+
+        at = self.clean(at.sidebar.selectbox(key="detector").set_value("mine").run())
+        self.assertIn("--detector mine", at.code[0].value)
+        at = self.clean(at.sidebar.radio[0].set_value("Leaderboard").run())
+        self.assertIn("results/SYN__mine", "".join(i.value for i in at.info))
+        at = self.clean(at.sidebar.selectbox(key="detector").set_value("det").run())
+        self.assertIn("Runs evaluated", [m.label for m in at.metric])
+
+        at = self.clean(at.sidebar.selectbox(key="detector").set_value("mine").run())
+        at = self.clean(at.sidebar.radio[0].set_value("Test videos").run())
+        at.selectbox(key="vr").set_value("none")
+        self.fake.YOLO.loaded.clear()
+        self.fake.YOLO.calls.clear()
+        with mock.patch("reidbench.viz.H264Writer", FakeWriter):
+            at = self.clean(next(b for b in at.button if b.label == "Run tracking").click().run())
+        self.assertEqual(self.fake.YOLO.loaded, [str(weights)])
+        self.assertEqual(self.fake.YOLO.calls[0]["imgsz"], 800)
+        self.assertEqual(self.fake.YOLO.calls[0]["classes"], [0, 1])
+        self.assertTrue(at.success)
 
 
 if __name__ == "__main__":
