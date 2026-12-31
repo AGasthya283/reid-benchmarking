@@ -51,7 +51,7 @@ class References(unittest.TestCase):
                     self.assertRegex(fields.get("note", ""), r"(?i)licence|terms")
 
     def test_every_downloaded_checkpoint_is_credited(self):
-        files = set(re.findall(r"weights/([\w.-]+\.pth?)\b", SETUP))
+        files = set(re.findall(r"weights/([\w.-]+)\s+[0-9a-f]{64}\b", SETUP))
         self.assertTrue(files)
         for name in files:
             with self.subTest(file=name):

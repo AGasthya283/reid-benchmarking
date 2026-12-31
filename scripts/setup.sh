@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Fetch third-party ReID code (pinned), weights and the MOT17-50 dataset, and verify checksums.
-# Everything is downloaded from GitHub (code + release assets + raw files), so it also works on
-# networks where Google Drive / Hugging Face / motchallenge.net are blocked.
+# Everything comes from GitHub, except the default ReID model (Hugging Face).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,10 +19,14 @@ fetch() {  # url out sha256
   if [ ! -f "$2" ]; then curl -fsSL --retry 3 -o "$2" "$1"; fi
   echo "$3  $2" | sha256sum -c --quiet - || { echo "checksum mismatch: $2"; exit 1; }
 }
-# detectors (yolo26l: benchmark; yolo26n: fast live mode in the Streamlit app) + YOLO26n-cls (for the yolo26n-reid.onnx stand-in)
+# detectors (yolov8n: default; yolo26l: published results; yolo26n) + YOLO26n-cls (for the yolo26n-reid.onnx stand-in)
+fetch https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n.pt      weights/yolov8n.pt      f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36
 fetch https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26l.pt      weights/yolo26l.pt      9fe3c544f2b19bebad7ea41e76d7ad3d88b7c2f10d11d24430c5311f6b32db26
 fetch https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt      weights/yolo26n.pt      9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef
 fetch https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-cls.pt  weights/yolo26n-cls.pt  0dd6f8dbc448870ac98a3cbb7156f923f7ce21fed3755d4019169ffffd279e81
+# default ReID model: OSNet-AIN x1.0 MSMT17, ONNX export at a fixed revision (this one is on Hugging Face)
+fetch https://huggingface.co/mprib/osnet-ain-x1-0-msmt17-onnx/resolve/306c3dca7875c91a7cbffe48dadc673de73fbb1b/osnet_ain_x1_0_msmt17.onnx \
+      weights/osnet_ain_x1_0_msmt17.onnx f11a8fa82c3980f13f563210ddf197346bbd8d1bd0dca364c4ad6c4e39794116
 # fast-reid model zoo: SBS(R50-ibn) MSMT17
 fetch https://github.com/JDAI-CV/fast-reid/releases/download/v0.1.1/msmt_sbs_R50-ibn.pth weights/msmt_sbs_R50-ibn.pth 4e10cfb5dc667df0ff448838df6f9b56c9d10a95b5349bb9afebaf241a16de4a
 # torchreid OSNet x1.0 MSMT17. The official link is on Google Drive; this is a byte-identical copy

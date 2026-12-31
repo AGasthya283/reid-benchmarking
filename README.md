@@ -1,11 +1,15 @@
 # reid-benchmarking
 
 A ready-made benchmark for **person re-identification (ReID) checkpoints inside multi-object
-trackers**. Register a checkpoint with one command and it is run through every tracker and scored with
-MOTA, MOTP, HOTA, IDF1, IDP, IDR and ID switches ([how to](#benchmark-your-own-reid-checkpoint)).
+trackers**. Upload a checkpoint or a person detector in the dashboard, or register it with one command, and
+benchmark it in every tracker with MOTA, MOTP, HOTA, IDF1, IDP, IDR and ID switches
+([how to](#benchmark-your-own-models)).
 The published results are on MOT17. All paths are relative to the repository root.
 
-The grid currently benchmarked is **3 trackers x 3 ReID models (+ a no-ReID baseline)**:
+The defaults are **YOLOv8 nano** as detector and **OSNet-AIN x1.0** (MSMT17) as ReID model. Neither has published
+results yet.
+
+The published grid is **3 trackers x 3 ReID models (+ a no-ReID baseline)**, on YOLO26-L detections:
 
 | Trackers | ReID models |
 |---|---|
@@ -40,8 +44,8 @@ Takeaways:
 The point is to isolate the effect of the appearance model, so everything except the ReID model is
 held fixed:
 
-1. **Detections are computed once** (`scripts/run_detection.py`) and shared by every run:
-   Ultralytics **YOLO26-L** (COCO, person class), 1280 px, conf >= 0.10, class-agnostic NMS.
+1. **Detections are computed once per detector** (`scripts/run_detection.py`) and shared by every run. The
+   published results use Ultralytics **YOLO26-L** (COCO, person class), 1280 px, conf >= 0.10, class-agnostic NMS.
    Two sets are cached per frame: NMS IoU 0.80 (the standard set every tracker receives) and
    NMS IoU 0.95 (the extra "loose" set TrackTrack uses to recover suppressed detections; the 0.80
    set is obtained by re-applying NMS to it).
@@ -111,7 +115,7 @@ git clone <this repo> reid-benchmarking && cd reid-benchmarking
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt       # NVIDIA GPU: read "GPU" below first
 bash scripts/setup.sh                 # pinned third-party ReID code, weights, MOT17-50 (sha256-checked)
-python scripts/run_detection.py       # stage 1, cached in cache/           (~30 min on 4 CPU cores)
+python scripts/run_detection.py       # stage 1, cached in cache/           (yolo26l_1280: ~30 min on 4 CPU cores)
 python scripts/run_benchmark.py       # GMC -> embeddings -> tracking -> evaluation -> RESULTS.md
 python scripts/benchmark_speed.py     # isolated speed numbers -> speed.json (then re-run --stages report)
 python scripts/sanity_reid.py         # GT-crop sanity check of every ReID model (rank-1 across 15 frames)
@@ -119,7 +123,9 @@ python scripts/sanity_reid.py         # GT-crop sanity check of every ReID model
 
 Every stage is cached; `run_benchmark.py --stages track eval report --trackers deepocsort --reid none`
 etc. re-runs a subset. Embeddings and tracks are made again when the checkpoint, its preprocessing, the
-detections or the tracker parameters change. Change `detector.name` when you change the detector settings.
+detections or the tracker parameters change. Add `--detector yolo26l_1280` to `run_detection.py`,
+`run_benchmark.py` and `benchmark_speed.py` to use the detector of the published results; every detector has its
+own results folder.
 
 A results table only holds runs made from the same detections, parameters and rules; others are left out
 with a message. The published results do not record their inputs, so your first run replaces them in your
@@ -155,13 +161,17 @@ with environment variables instead of editing the file:
 | `STREAMLIT_SERVER_ADDRESS` | `localhost` | address to listen on; use `0.0.0.0` only in a container or behind an authenticated proxy |
 | `STREAMLIT_SERVER_PORT` | `8501` | port to listen on |
 
+The detector chosen in the sidebar applies to every page. Pick `yolo26l_1280` to see the published results.
+Runs made with a model that was replaced since are hidden until the benchmark is run again.
+
 | Page | What it does |
 |---|---|
+| **Models** | upload a detector or a ReID checkpoint, set its input options, and get it checked and registered |
 | **Leaderboard** | all tracker x ReID runs (HOTA / AssA / IDF1 / IDP / IDR / IDSW / MOTA / MOTP), grouped bar chart, per-sequence heat-table, isolated speed numbers |
 | **Video viewer** | two runs side by side on a sequence: frame scrubber or rendered MP4, ID colours + trails, optional GT boxes, ID switches vs GT flagged in red |
 | **Live replay** | a sequence streamed as a simulated camera feed (real-time, 0.25-4x or max speed) and tracked online frame by frame from the benchmark caches; live counters for active tracks, identities and association latency |
 | **Test bench** | pick tracker + ReID + sequences, move the hyper-parameter sliders, *Run & evaluate*: re-tracks from the caches and scores them in seconds, with deltas against the benchmark defaults; download the parameters as YAML |
-| **Test videos** | the full live chain (detector -> ReID -> GMC -> tracker) on a simulated test video or an uploaded clip, with per-stage latency, and downloadable annotated MP4 + MOT-format tracks. `yolo26n` is available for a ~10x faster CPU detector |
+| **Test videos** | the full live chain (detector -> ReID -> GMC -> tracker) on a simulated test video or an uploaded clip, with per-stage latency, and downloadable annotated MP4 + MOT-format tracks |
 
 | Video viewer | Live replay |
 |---|---|
@@ -178,9 +188,11 @@ Annotated result videos for the benchmark runs can also be rendered offline:
 
 ```
 configs/benchmark.yaml        dataset, detector, ReID models, tracker hyper-parameters
-configs/checkpoints/          one file per checkpoint registered with add_checkpoint.py
+configs/checkpoints/          one file per added ReID checkpoint
+configs/detectors/            one file per added detector
 reidbench/
-  config.py                   loads the config and the registered checkpoints
+  config.py                   loads the config and the added models
+  register.py                 checks and registers uploaded models (dashboard and command line)
   cache.py                    where cached data is stored and whether it is still valid
   gpu.py                      device selection, GPU usage tracking
   data.py                     MOT sequence loading, evaluation GT folder
@@ -207,11 +219,12 @@ git-ignored and recreated by `scripts/setup.sh` and the pipeline.
 
 | key | code | weights | input | notes |
 |---|---|---|---|---|
+| `osnet_ain_x1_0_msmt17` (default) | onnxruntime | `osnet_ain_x1_0_msmt17.onnx`, a third-party ONNX export at a fixed revision (sha256 checked) | 256x128 | trained on MSMT17. The author's weights repository says MIT (2026); in 2022 the author wrote that the pre-trained models are for research purpose only |
 | `yolo26n_reid` | onnxruntime | `weights/yolo26n-reid.onnx` | 256x128 | stand-in, see below |
 | `osnet_x1_0_msmt17` | [KaiyangZhou/deep-person-reid](https://github.com/KaiyangZhou/deep-person-reid) @ f8cd150 | `osnet_x1_0_msmt17.pth` (torchreid model zoo) | 256x128 | official link is Google Drive; setup uses a byte-identical GitHub copy (sha256 checked; found identical in two independent repos; 1041-class MSMT17 head) |
 | `fastreid_sbs_r50ibn_msmt17` | [JDAI-CV/fast-reid](https://github.com/JDAI-CV/fast-reid) @ c9bc3ce | `msmt_sbs_R50-ibn.pth` (fast-reid v0.1.1 model zoo) | 384x128 | the zoo checkpoint uses the pre-refactor key `heads.bnneck.*`; fast-reid's own `Checkpointer` **silently skips it** (leaving a random BNNeck and cosine similarities of ~0.98 between everyone). We remap to `heads.bottleneck.0.*` and load strictly |
 
-These PyTorch models are exported to ONNX once and run with onnxruntime (`runtime: onnx`); the export
+The PyTorch models are exported to ONNX once and run with onnxruntime (`runtime: onnx`); the export
 is checked against PyTorch (cosine >= 0.9999) every time it is loaded. Set `runtime: torch` to run
 PyTorch directly. `scripts/sanity_reid.py` gives identical results for both runtimes.
 
@@ -243,16 +256,24 @@ take pre-computed inputs; association logic and hyper-parameters are the publish
   an EMA (alpha 0.9). The `none` row is the unmodified FastTracker association. Scene-specific
   ROI/cone constraints (designed for its traffic benchmark) are disabled for MOT17.
 
-## Benchmark your own ReID checkpoint
+## Benchmark your own models
+
+In the dashboard: open **Models**, choose the file and its options, and upload it. From then on every page and
+script knows the model. Uploads are stored in `weights/uploads/`. On the command line:
 
 ```bash
+python scripts/add_detector.py --name my_detector --weights weights/my_detector.pt --imgsz 640
+python scripts/run_detection.py --detector my_detector
 python scripts/add_checkpoint.py --name my_model --weights weights/my_model.onnx
-python scripts/run_benchmark.py --reid my_model none     # every tracker, compared with no ReID
+python scripts/run_benchmark.py --detector my_detector --reid my_model none   # every tracker, compared with no ReID
 ```
 
 `add_checkpoint.py` loads the model, checks that its features are usable, prints its size and speed, and
-writes `configs/checkpoints/my_model.yaml`. From then on every script and app page knows the model.
-Detections and camera motion are reused, so only the new model has to run.
+writes `configs/checkpoints/my_model.yaml`. Detections and camera motion are reused, so only the new model has
+to run. Leave out `--detector` to use the default one.
+
+**Detectors** can be Ultralytics `.pt` files or ONNX exports made with `nms=False`. The person class is found by
+name; give `--classes` when the file has no class names. ReID checkpoints can be:
 
 | Checkpoint | Extra options |
 |---|---|
@@ -265,10 +286,12 @@ Detections and camera motion are reused, so only the new model has to run.
 * **Preprocessing must match the training of the model**, and a file does not say what that was. The
   default is RGB, 256x128 (or the size fixed in the ONNX file) with ImageNet mean and std. Change it with
   `--input-size`, `--mean`, `--std`, `--no-normalize` and `--bgr`. Wrong values give poor scores, not errors.
-* **Only load checkpoints you trust.** TorchScript files and factories can run code.
+* **Only load models you trust.** PyTorch files, TorchScript files and factories can run code, so the dashboard
+  asks for confirmation. ONNX files contain no Python code.
 * A new weights file under the same name is noticed automatically. After changing the code of a factory,
   run `run_benchmark.py --force`.
-* Registered checkpoints are local: `configs/checkpoints/` is git-ignored because it can hold local paths.
+* Added models are local: `configs/checkpoints/` and `configs/detectors/` are git-ignored because they can hold
+  local paths.
 * **Speed comparisons:** PyTorch checkpoints run in PyTorch by default. Add `--runtime onnx` to time them on
   the same runtime as the models above.
 * **Other data:** any dataset in MOT layout works. Set `dataset.split_dir` and give it its own
@@ -288,9 +311,9 @@ The keys below point to them.
 | Trackers | `maggiolino2023deepocsort`, `shim2025tracktrack`, `hashempoor2025fasttracker` |
 | Methods the trackers build on | `aharon2022botsort` (camera motion, ReID fusion), `zhang2021bytetrack` (output filter) |
 | Evaluation | `bernardin2008clearmot`, `luiten2021hota`, `luiten2020trackeval` |
-| ReID models | `zhou2019osnet`, `zhou2019torchreid`, `he2023fastreid` |
-| Detectors | `jocher2026yolo26`; `ge2021yolox` (mentioned for comparison only) |
-| Checkpoints | `ckpt_osnet_msmt17`, `ckpt_fastreid_sbs_msmt17`, `ckpt_yolo26` |
+| ReID models | `zhou2022osnetain`, `zhou2019osnet`, `zhou2019torchreid`, `he2023fastreid` |
+| Detectors | `jocher2023yolov8`, `jocher2026yolo26`; `ge2021yolox` (mentioned for comparison only) |
+| Checkpoints | `ckpt_yolov8n`, `ckpt_osnet_ain_msmt17`, `ckpt_osnet_msmt17`, `ckpt_fastreid_sbs_msmt17`, `ckpt_yolo26` |
 
 ### Dataset credits
 
@@ -301,8 +324,8 @@ research and education only.
 |---|---|---|---|
 | MOT17 | benchmark sequences and ground truth | `milan2016mot16`; `brostrom2023boxmot` (MOT17-50 archive) | CC BY-NC-SA 3.0, non-commercial |
 | MOT15, MOT20 | evaluation rules only, no data used yet | `lealtaixe2015mot15`, `dendorfer2020mot20` | CC BY-NC-SA 3.0, non-commercial |
-| MSMT17 | training data of the OSNet and FastReID weights | `wei2018msmt17` | scientific research only, no commercial use, no redistribution |
-| COCO | training data of the YOLO26 detectors | `lin2014coco` | annotations CC BY 4.0; images follow the Flickr terms of use |
+| MSMT17 | training data of the OSNet, OSNet-AIN and FastReID weights | `wei2018msmt17` | scientific research only, no commercial use, no redistribution |
+| COCO | training data of the YOLOv8 and YOLO26 detectors | `lin2014coco` | annotations CC BY 4.0; images follow the Flickr terms of use |
 | ImageNet | training data of the YOLO26n-cls stand-in | `russakovsky2015imagenet` | not confirmed from the official site; used here for non-commercial research and education only |
 
 The screenshots and demo video in `docs/` contain MOT17 frames with tracking overlays added. They are
@@ -312,4 +335,4 @@ shared under the same CC BY-NC-SA 3.0 licence as MOT17, not under the licence of
 
 Vendored trackers and TrackEval are MIT (licence files kept next to the code). deep-person-reid (MIT)
 and fast-reid (Apache-2.0) are fetched by `scripts/setup.sh`, not vendored.
-Weights keep their original licences. Ultralytics YOLO26 weights are AGPL-3.0.
+Weights keep their original licences. Ultralytics YOLOv8 and YOLO26 weights are AGPL-3.0.
