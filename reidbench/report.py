@@ -163,7 +163,7 @@ def write_report(cfg: dict, run_dir: Path, seqs, root: Path):
                  f"{speed['sequence']}, device {device}, {speed['threads']} CPU threads): `ReID ms/crop` = model "
                  "forward time per person crop at batch 32. `e2e FPS` = 1 / (detector + ReID on that frame's "
                  f"detections + association). The detector alone takes {speed['detector_s_per_frame']:.2f} s/frame "
-                 f"on this {bound}, which limits absolute FPS; compare the ReID models relative to each other. "
+                 f"on this {bound}. Compare the ReID models relative to each other. "
                  f"Association-only FPS is in `results.csv`.{fallback} `-` = not measured. GPU figures cover every "
                  "process on the GPU.\n")
         L.append("| ReID model | ms/crop bs1 | ms/crop bs8 | ms/crop bs32 | crops/frame | ReID ms/frame "
