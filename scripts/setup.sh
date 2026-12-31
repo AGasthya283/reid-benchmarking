@@ -19,7 +19,7 @@ fetch() {  # url out sha256
   if [ ! -f "$2" ]; then curl -fsSL --retry 3 -o "$2" "$1"; fi
   echo "$3  $2" | sha256sum -c --quiet - || { echo "checksum mismatch: $2"; exit 1; }
 }
-# detectors (yolov8n: default; yolo26l: published results; yolo26n) + YOLO26n-cls (for the yolo26n-reid.onnx stand-in)
+# detectors (yolov8n: default; yolo26l: main published grid; yolo26n) + YOLO26n-cls (for the yolo26n-reid.onnx stand-in)
 fetch https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n.pt      weights/yolov8n.pt      f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36
 fetch https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26l.pt      weights/yolo26l.pt      9fe3c544f2b19bebad7ea41e76d7ad3d88b7c2f10d11d24430c5311f6b32db26
 fetch https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt      weights/yolo26n.pt      9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef

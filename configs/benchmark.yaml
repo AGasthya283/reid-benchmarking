@@ -24,7 +24,7 @@ detector:
 # Other detectors; missing keys are taken from the default one. Add your own in the dashboard ("Models") or with
 # scripts/add_detector.py (writes configs/detectors/<name>.yaml).
 detectors:
-  yolo26l_1280:             # used for the published results
+  yolo26l_1280:             # used for the main published grid
     weights: weights/yolo26l.pt
     imgsz: 1280
   yolo26n_960:
