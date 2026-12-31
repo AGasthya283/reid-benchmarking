@@ -4,8 +4,8 @@ A ready-made benchmark for **re-identification (ReID) checkpoints inside multi-o
 trackers**, for people, vehicles and ships. Upload a checkpoint or a detector in the dashboard, or register it with one command, and
 benchmark it in every tracker with MOTA, MOTP, HOTA, IDF1, IDP, IDR and ID switches
 ([how to](#benchmark-your-own-models)).
-The published results are on MOT17 (people); [vehicles and ships](#people-vehicles-and-ships) use KITTI and
-SeaDronesSee. All paths are relative to the repository root.
+There are published results for people (MOT17), [cars](#vehicle-tracking-on-trafficmot) (TrafficMOT) and
+[ships](#ship-tracking-on-seadronessee) (SeaDronesSee); KITTI is supported too ([datasets](#people-vehicles-and-ships)). All paths are relative to the repository root.
 
 The defaults are **YOLOv8 nano** as detector and **OSNet-AIN x1.0** (MSMT17) as ReID model
 ([results](#results-with-the-default-models)).
@@ -81,6 +81,41 @@ FPS was measured as above, here with about 40 people per frame.
   although detection ran on a GPU instead of a CPU and the metrics of this repository replaced TrackEval.
 - **OSNet-AIN is on par with the ReID models of the main grid**: within 0.3 HOTA of the best one in every tracker. It
   saves 27 ID switches in FastTracker and 5 in Deep OC-SORT, compared with no ReID.
+
+### Vehicle tracking on TrafficMOT
+
+27 videos of 30 frames, cars only, NVIDIA GTX 1050 Ti. Full tables:
+[YOLO26-L](results/TrafficMOT__yolo26l_1280/RESULTS.md), [YOLOv8 nano](results/TrafficMOT__yolov8n_640/RESULTS.md).
+How the data is scored is explained [below](#people-vehicles-and-ships).
+
+| Detector | Tracker | ReID | HOTA | MOTA | MOTP | IDF1 | IDP | IDR | IDSW | FPS |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| YOLO26-L, 1280 px | Deep OC-SORT | none | **69.44** | 55.98 | 91.88 | 74.83 | 87.33 | 65.46 | 2 | 6.8 |
+| YOLO26-L, 1280 px | Deep OC-SORT | OSNet-AIN, people | 69.44 | 55.98 | 91.88 | 74.83 | 87.33 | 65.46 | 2 | 3.3 |
+| YOLO26-L, 1280 px | Deep OC-SORT | OSNet-AIN, vehicles | 69.44 | 55.98 | 91.88 | 74.83 | 87.33 | 65.46 | 2 | 2.8 |
+| YOLO26-L, 1280 px | TrackTrack | OSNet-AIN, people | 66.72 | 53.71 | 91.64 | 73.03 | 87.51 | 62.66 | 0 | 3.3 |
+| YOLO26-L, 1280 px | TrackTrack | OSNet-AIN, vehicles | 66.57 | 53.55 | 91.70 | 72.84 | 87.70 | 62.29 | 0 | 2.8 |
+| YOLO26-L, 1280 px | FastTracker | none | 67.54 | 54.48 | 88.86 | 74.33 | 85.22 | 65.90 | 0 | 6.9 |
+| YOLO26-L, 1280 px | FastTracker | OSNet-AIN, people | 67.54 | 54.48 | 88.86 | 74.33 | 85.22 | 65.90 | 0 | 3.3 |
+| YOLO26-L, 1280 px | FastTracker | OSNet-AIN, vehicles | 67.54 | 54.48 | 88.86 | 74.33 | 85.22 | 65.90 | 0 | 2.8 |
+| YOLOv8 nano, 640 px (default) | Deep OC-SORT | none | 31.03 | 14.13 | 91.33 | 27.37 | 88.70 | 16.18 | 1 | 69.5 |
+| YOLOv8 nano, 640 px (default) | Deep OC-SORT | OSNet-AIN, people | 31.03 | 14.13 | 91.33 | 27.37 | 88.70 | 16.18 | 1 | 10.6 |
+| YOLOv8 nano, 640 px (default) | Deep OC-SORT | OSNet-AIN, vehicles | 31.03 | 14.13 | 91.33 | 27.37 | 88.70 | 16.18 | 1 | 8.4 |
+| YOLOv8 nano, 640 px (default) | TrackTrack | OSNet-AIN, people | 34.69 | 16.49 | 91.02 | 30.39 | 90.68 | 18.26 | 0 | 10.6 |
+| YOLOv8 nano, 640 px (default) | TrackTrack | OSNet-AIN, vehicles | 34.40 | 16.27 | 91.19 | 30.08 | 91.23 | 18.01 | 0 | 8.4 |
+| YOLOv8 nano, 640 px (default) | FastTracker | none | **34.79** | 17.12 | 86.20 | 32.04 | 88.99 | 19.54 | 0 | 72.5 |
+| YOLOv8 nano, 640 px (default) | FastTracker | OSNet-AIN, people | 34.79 | 17.12 | 86.20 | 32.04 | 88.99 | 19.54 | 0 | 10.7 |
+| YOLOv8 nano, 640 px (default) | FastTracker | OSNet-AIN, vehicles | 34.79 | 17.12 | 86.20 | 32.04 | 88.99 | 19.54 | 0 | 8.4 |
+
+FPS covers detector, ReID and association (not camera motion or reading the images). Detector and ReID were timed on the
+30 frames of one crowded video; association is the average over all videos.
+
+- **These videos cannot rank ReID models.** Deep OC-SORT and FastTracker give the same tracks with and without ReID: the
+  confidently detected cars seldom overlap enough for a match to be in doubt, so position and motion already settle it.
+  TrackTrack changes by at most 0.28 HOTA between the two models. Use longer or harder videos to compare vehicle ReID
+  models.
+- **The detector decides the score.** Of the cars at least 40 pixels high, YOLO26-L finds 94% with a confidence of 0.6 or
+  more (the limit of Deep OC-SORT and TrackTrack), YOLOv8 nano 46%. Below 20 pixels it is 23% and 2%.
 
 ### Ship tracking on SeaDronesSee
 
@@ -192,6 +227,7 @@ models on offer and the scoring rules. Every dataset has its own cache and resul
 |---|---|---|---|
 | `MOT17-50` (default) | people | see above | MOT17 |
 | `KITTI-train` | cars | KITTI Tracking, 21 training sequences, 10 frames per second | KITTI, class Car |
+| `TrafficMOT` | cars | TrafficMOT, 27 fully labelled videos of 30 frames, 10 frames per second | our own, see below |
 | `SeaDronesSee-val` | boats | SeaDronesSee MOT, 14 of the 17 validation videos | our own, see below |
 
 These datasets are not downloaded by `setup.sh`. Get them from their official pages, then convert them. The images are
@@ -200,6 +236,8 @@ linked, not copied, so keep the downloaded folder:
 ```bash
 # KITTI: register on its site, then unpack the left colour images and the labels of the tracking benchmark
 python scripts/prepare_dataset.py kitti --source path/to/KITTI                 # holds training/image_02 and label_02
+# TrafficMOT: the folder with ReadMe.txt
+python scripts/prepare_dataset.py trafficmot --source path/to/TrafficMOT       # holds image/ and ground_truth/
 # SeaDronesSee: the compressed multi-object tracking images and the annotations
 python scripts/prepare_dataset.py seadronessee --source path/to/SeaDronesSee   # holds annotations/ and Compressed/val
 
@@ -211,12 +249,17 @@ python scripts/run_benchmark.py --dataset SeaDronesSee-val \
 * **KITTI:** as in the official rules, vans and cars that are cut off or almost hidden are neither rewarded nor
   punished. Unmatched tracks are ignored when they are at most 25 pixels high or mostly inside a DontCare area. Labelled
   frames without an image are left out.
+* **TrafficMOT:** only the class LMV (light motor vehicles, mainly cars) is scored, with IoU >= 0.5. Other vehicles are
+  neither rewarded nor punished; pedestrians are not used. These are training videos of the dataset; its authors report on 51 other videos, so these
+  scores **cannot be compared with theirs**. The videos last about 3 seconds and only every second frame was published, so they test crowded
+  traffic, not finding a vehicle again after a long gap. The frame rate is worked out from the video length.
 * **SeaDronesSee:** only boats are scored, with IoU >= 0.5 as in MOT17. The official challenge puts boats and people in
   the water in one class, so these scores **cannot be compared with its leaderboard**.
 * **The default ship detector is `yolov8n_sdsmot_960`**, a YOLOv8 nano trained by the author of this repository on the
   SeaDronesSee training videos (5 epochs, 960 px). Its weights are not distributed; without them, use another detector,
-  such as `--detector yolo26l_1280`. The validation videos are later parts of the same recordings, so **this detector does better here than it would on new footage**. The ReID models are still
-  compared fairly, because they all get the same detections.
+  such as `--detector yolo26l_1280`. The validation videos are later parts of the same recordings, so **this detector
+  does better here than it would on new footage**. The ReID models are still compared fairly, because they all get the
+  same detections.
 * **Three SeaDronesSee videos are left out:** SDS-00 has no boats and SDS-18 has one boat box in 1,205 frames. In SDS-21
   the ground truth gives the same boats a new id every few frames (325 ids, 298 of them followed within two frames by a
   new id on an overlapping box, IoU > 0.5), so even a perfect tracker would lose HOTA and IDF1 (IDF1 70 instead of 100).
@@ -316,7 +359,7 @@ reidbench/
   cache.py                    where cached data is stored and whether it is still valid
   gpu.py                      device selection, GPU usage tracking
   data.py                     MOT sequence loading, evaluation GT folder
-  convert.py                  KITTI and SeaDronesSee to MOT layout
+  convert.py                  KITTI, TrafficMOT and SeaDronesSee to MOT layout
   detect.py                   stage 1 (detections, two NMS sets)
   gmc.py                      sparse-optical-flow camera-motion compensation
   reid/backends.py            ReID backends: onnx | torchscript | torchreid | fastreid | custom (+ ONNX export & parity check)
@@ -448,6 +491,7 @@ research and education only.
 | MOT17 | benchmark sequences and ground truth | `milan2016mot16`; `brostrom2023boxmot` (MOT17-50 archive) | CC BY-NC-SA 3.0, non-commercial |
 | MOT15, MOT20 | evaluation rules only, no data used yet | `lealtaixe2015mot15`, `dendorfer2020mot20` | CC BY-NC-SA 3.0, non-commercial |
 | KITTI Tracking | vehicle sequences and ground truth | `geiger2012kitti` | CC BY-NC-SA 3.0, non-commercial |
+| TrafficMOT | vehicle sequences and ground truth | `liu2024trafficmot` | CC BY-NC-ND 4.0, non-commercial; no converted labels or images are shared here |
 | SeaDronesSee | ship sequences and ground truth | `varga2022seadronessee` | CC0 1.0 |
 | VeRi, VERI-Wild | training data of the vehicle OSNet-AIN weights | `liu2018provid`, `lou2019veriwild` | given on request, non-commercial purposes only |
 | CompCars | training data of the vehicle OSNet-AIN weights | `yang2015compcars` | non-commercial research only |

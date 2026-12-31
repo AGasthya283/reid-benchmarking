@@ -21,6 +21,12 @@ datasets:
     eval_classes: [car]
     benchmark: KITTI        # vans, hidden and cut-off cars are neither rewarded nor punished; DontCare areas ignored
     output_filter: {max_aspect_ratio: .inf}   # cars and boats are often wider than the limit for people
+  TrafficMOT:               # vehicles: crowded traffic, 27 fully labelled videos of 30 frames, class LMV (mainly cars)
+    split_dir: data/TrafficMOT
+    object: car
+    eval_classes: [car]
+    benchmark: GENERIC      # other vehicles are neither rewarded nor punished
+    output_filter: {max_aspect_ratio: .inf}
   SeaDronesSee-val:         # ships: SeaDronesSee MOT, validation videos, class boat
     split_dir: data/SeaDronesSee-val
     object: boat

@@ -1,10 +1,11 @@
-"""Convert SeaDronesSee and KITTI Tracking to the MOT layout that the benchmark reads.
+"""Convert SeaDronesSee, KITTI Tracking and TrafficMOT to the MOT layout that the benchmark reads.
 
 ``<out>/<sequence>/{seqinfo.ini, gt/gt.txt, img1/}``. The images are linked, not copied, so the source folder has to
 stay where it is. Ground-truth classes: 1 the object to track, 2 neither rewarded nor punished, 3 an area to ignore.
 """
 from __future__ import annotations
 
+import csv
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -143,4 +144,61 @@ def convert_kitti(source, out, fps: float = 10) -> list[str]:
         _write_sequence(out, name, images, rows, fps)
         report.append(f"{name}: {len(images)} frames, {count[TARGET]} scored car boxes, {count[NEUTRAL]} neutral"
                       + (f", {len(dropped)} labelled frames without an image left out" if dropped else ""))
+    return report
+
+
+TRAFFIC_CLASSES = {1: "Motor_Bike", 2: "Bus", 3: "LMV", 4: "Auto", 5: "Bike", 6: "Pedestrian", 7: "LCV",
+                   8: "E-rickshaw", 9: "Tractor", 10: "Truck"}
+
+
+def convert_trafficmot(source, out, fps: float = 10) -> list[str]:
+    """``source`` holds ``image/Fully_annotate/<video>/frame<n>.jpg`` and ``ground_truth/Fully_annotate/<video>/
+    frame<n>.csv``. LMV (light motor vehicles, mainly cars) are tracked; other vehicles are neutral and pedestrians are
+    left out. Only every second frame was published: 30 images for about 3 seconds, so 10 per second. Returns one line
+    per sequence."""
+    source, out = Path(source), Path(out)
+    labels, pictures = (source / kind / "Fully_annotate" for kind in ("ground_truth", "image"))
+    videos = sorted(p for p in labels.glob("*") if p.is_dir())
+    if not videos:
+        raise FileNotFoundError(f"no videos in {labels}")
+
+    def by_number(folder: Path, ext: str) -> dict:  # frame10 comes after frame2
+        return {int(p.stem.removeprefix("frame")): p for p in folder.glob(f"frame*{ext}")}
+
+    todo = {}
+    for video in videos:
+        name = "TrafficMOT-" + video.name.split(".")[0]  # the rest is a fraction of a second
+        if name in todo:
+            raise ValueError(f"two videos would be called {name}")
+        tables, images = by_number(video, ".csv"), by_number(pictures / video.name, ".jpg")
+        if not images or set(tables) != set(images):
+            raise FileNotFoundError(f"{video.name}: {len(tables)} label files but {len(images)} images, or other frame "
+                                    "numbers: is the dataset complete?")
+        _check_images(list(images.values()))
+        rows, seen, count = [], set(), Counter()
+        for f, number in enumerate(sorted(tables), 1):
+            with tables[number].open(newline="", encoding="utf-8") as file:
+                table = csv.DictReader(file)
+                missing = {"classID", "x", "y", "w", "h", "trackID"} - set(table.fieldnames or ())
+                if missing:
+                    raise ValueError(f"{tables[number]}: no column {', '.join(sorted(missing))}")
+                for r in table:
+                    kind = TRAFFIC_CLASSES.get(int(r["classID"]))
+                    if kind is None:
+                        raise ValueError(f"{tables[number]}: unknown class {r['classID']}")
+                    if kind == "Pedestrian":
+                        continue
+                    track = int(r["trackID"]) + 1
+                    if (f, track) in seen:
+                        raise ValueError(f"{tables[number]}: track {r['trackID']} appears twice")
+                    seen.add((f, track))
+                    cls = TARGET if kind == "LMV" else NEUTRAL
+                    count[cls] += 1
+                    rows.append((f, track, *(float(r[k]) for k in "xywh"), cls))
+        todo[name] = [images[n] for n in sorted(images)], rows, count
+
+    report = []
+    for name, (images, rows, count) in todo.items():
+        _write_sequence(out, name, images, rows, fps)
+        report.append(f"{name}: {len(images)} frames, {count[TARGET]} scored car boxes, {count[NEUTRAL]} neutral")
     return report

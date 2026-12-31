@@ -1,4 +1,4 @@
-"""People, vehicles and ships: dataset selection, the KITTI and GENERIC rules, and the two converters, on tiny
+"""People, vehicles and ships: dataset selection, the KITTI and GENERIC rules, and the three converters, on tiny
 made-up files. The full run also needs the libraries of test_pipeline.py."""
 import contextlib
 import io
@@ -15,7 +15,7 @@ from test_metrics import ROOT, score
 from test_pipeline import MISSING, N_FRAMES, make_dataset, make_model
 
 from reidbench.config import load_config
-from reidbench.convert import convert_kitti, convert_seadronessee
+from reidbench.convert import convert_kitti, convert_seadronessee, convert_trafficmot
 from reidbench.data import load_sequences
 from reidbench.viz import load_gt
 from scripts import prepare_dataset
@@ -230,6 +230,51 @@ class Convert(unittest.TestCase):
         m = evaluate_sequences({"s": load_sequence(seq.root / "gt" / "gt.txt", self.tmp / "t.txt", 3, "KITTI")})["s"]
         self.assertEqual((m["TP"] + m["FN"], m["FP"]), (3, 0))
 
+    def traffic(self, video="BLR_1.5"):
+        src = self.tmp / "traffic"
+        head = "video,imagePath,imageHeight,imageWidth,classID,x,y,w,h,trackID"
+        frames = {0: [(3, 0), (1, 1), (6, 2)], 2: [(3, 0), (10, 3)], 10: [(3, 0)]}  # (class, track)
+        for f, rows in frames.items():
+            self.image(src / "image" / "Fully_annotate" / video / f"frame{f}.jpg")
+            table = src / "ground_truth" / "Fully_annotate" / video / f"frame{f}.csv"
+            table.parent.mkdir(parents=True, exist_ok=True)
+            table.write_text("\n".join([head] + [f"{video},frame{f}.jpg,50,80,{c},{f + 0.5},5,30,20,{t}"
+                                                 for c, t in rows]) + "\n")
+        return src
+
+    def test_trafficmot(self):
+        report = convert_trafficmot(self.traffic(), self.out)
+        self.assertEqual(report, ["TrafficMOT-BLR_1: 3 frames, 3 scored car boxes, 2 neutral"])
+        seq = load_sequences(self.out)[0]
+        self.assertEqual((seq.length, seq.fps, seq.width, seq.height), (3, 10, 80, 50))
+        gt = np.loadtxt(seq.root / "gt" / "gt.txt", delimiter=",")
+        self.assertEqual(gt[gt[:, 7] == 1][:, :6].tolist(),  # frame10 is the third image, not the second
+                         [[1, 1, 0.5, 5, 30, 20], [2, 1, 2.5, 5, 30, 20], [3, 1, 10.5, 5, 30, 20]])
+        self.assertEqual(gt[gt[:, 7] == 2][:, :2].tolist(), [[1, 2], [2, 4]])  # motorbike and truck, no pedestrian
+        self.assertEqual((self.out / seq.name / "img1" / "000003.jpg").resolve().name, "frame10.jpg")
+
+    def test_trafficmot_problems(self):
+        src = self.traffic()
+        table = src / "ground_truth" / "Fully_annotate" / "BLR_1.5" / "frame10.csv"
+        text = table.read_text()
+        for extra, message in (("v,i,50,80,11,1,5,30,20,7", "unknown class 11"),
+                               ("v,i,50,80,3,1,5,30,20,0", "track 0 appears twice")):
+            table.write_text(text + extra + "\n")
+            with self.assertRaisesRegex(ValueError, message):
+                convert_trafficmot(src, self.out)
+        for broken in ("", text.replace("trackID", "id")):
+            table.write_text(broken)
+            with self.assertRaisesRegex(ValueError, "no column .*trackID"):
+                convert_trafficmot(src, self.out)
+        table.unlink()
+        with self.assertRaisesRegex(FileNotFoundError, "2 label files but 3 images"):
+            convert_trafficmot(src, self.out)
+        table.write_text(text)
+        self.traffic("BLR_1.7")
+        with self.assertRaisesRegex(ValueError, "two videos"):
+            convert_trafficmot(src, self.out)
+        self.assertFalse(self.out.exists())
+
     def test_command(self):
         def run(*argv):
             with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
@@ -239,11 +284,16 @@ class Convert(unittest.TestCase):
         self.assertEqual((code, "wrote 2 sequences" in text), (0, True))
         code, text = run("kitti", "--source", str(self.kitti()), "--out", str(self.tmp / "k"))
         self.assertEqual((code, "wrote 1 sequences" in text), (0, True))
-        for argv in (("kitti", "--source", str(self.tmp / "none")), ("seadronessee", "--source", str(self.tmp))):
+        code, text = run("trafficmot", "--source", str(self.traffic()), "--out", str(self.tmp / "t"))
+        self.assertEqual((code, "wrote 1 sequences" in text), (0, True))
+        for argv in (("kitti", "--source", str(self.tmp / "none")), ("trafficmot", "--source", str(self.tmp / "none")),
+                     ("seadronessee", "--source", str(self.tmp))):
             code, text = run(*argv, "--out", str(self.tmp / "x"))
             self.assertEqual((code, text.startswith("error:")), (1, True))
         with self.assertRaises(SystemExit):
             run("kitti", "--source", "x", "--split", "val")
+        with self.assertRaises(SystemExit):
+            run("trafficmot", "--source", "x", "--split", "val")
 
 
 @unittest.skipIf(MISSING, f"not installed: {', '.join(MISSING)}")
