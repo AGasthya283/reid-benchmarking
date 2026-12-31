@@ -142,7 +142,7 @@ class BadInput(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown benchmark"):
             score(ok, [], 1, "MOT99")
         car = [[*trk_row(1, 1, 0)[:7], 3, -1, -1]]
-        with self.assertRaisesRegex(ValueError, "only pedestrians"):
+        with self.assertRaisesRegex(ValueError, "only class 1"):
             score(ok, car, 1)
         with self.assertRaisesRegex(ValueError, "class outside"):
             score([gt_row(1, 1, 0, cls=99)], [], 1)
