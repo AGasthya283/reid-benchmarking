@@ -173,6 +173,19 @@ class Pipeline(unittest.TestCase):
         self.run_pipeline("--stages", "eval")
         self.assertEqual(set(self.metrics()), {"fasttracker__colour"})
 
+    def test_tracking_again_removes_the_old_scores(self):
+        self.run_pipeline("--reid", "none")
+        run = self.run_dir / "trackers" / "fasttracker__none"
+        self.run_pipeline("--reid", "none", "--trackers", "fasttracker", "--stages", "track", "--force")
+        self.assertEqual(set(self.metrics()), {"deepocsort__none"})
+        self.assertTrue((run / "timing.json").exists())
+        with mock.patch("reidbench.runners.run_sequence", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.run_pipeline("--reid", "none", "--trackers", "fasttracker", "--stages", "track", "--force")
+        self.assertFalse((run / "timing.json").exists() or (run / "inputs.json").exists())
+        self.run_pipeline("--reid", "none")
+        self.assertEqual(set(self.metrics()), {"deepocsort__none", "fasttracker__none"})
+
     def test_scores_survive_when_only_the_raw_tracks_are_gone(self):
         self.run_pipeline("--reid", "none")
         (self.run_dir / "trackers" / "deepocsort__none" / "data" / "S1.txt").unlink()
@@ -244,15 +257,16 @@ class Pipeline(unittest.TestCase):
 
 class _Detector:
     """Stands in for ultralytics.YOLO: two boxes per image."""
-    devices = []
+    devices, classes = [], []
 
-    def __init__(self, weights):
+    def __init__(self, weights, task=None):
         pass
 
     def predict(self, img, device, **kw):
         import torch
 
         self.devices.append(device)
+        self.classes.append(kw["classes"])
         boxes = types.SimpleNamespace(xyxy=torch.tensor([[0.0, 0, 10, 20], [20, 0, 30, 20]]),
                                       conf=torch.tensor([0.9, 0.8]))
         return [types.SimpleNamespace(boxes=boxes)]
@@ -303,23 +317,30 @@ class Scripts(unittest.TestCase):
             write_scene(root, {"A": ([gt_row(1, 1, 0)], {"t": [trk_row(1, 1, 0)]}, 2)})
             for f in (1, 2):
                 cv2.imwrite(str(root / "gt" / "A" / "img1" / f"{f:06d}.jpg"), np.zeros((32, 32, 3), np.uint8))
+            (root / "w.pt").write_bytes(b"stands in for a detector")
             config = root / "c.yaml"
             config.write_text(json.dumps({
                 "dataset": {"name": "D", "split_dir": str(root / "gt")},
                 "detector": {"name": "det", "weights": "w.pt", "imgsz": 32, "conf": 0.1, "nms_loose": 0.95,
-                             "nms_std": 0.8},
+                             "nms_std": 0.8, "classes": [3]},
                 "reid_models": {"m": {"backend": "onnx"}}, "trackers": {}}))
             fake = {"ultralytics": types.SimpleNamespace(YOLO=_Detector)}
             argv = ["x", "--config", str(config), "--device", "cpu"]
             out = io.StringIO()
             with mock.patch.dict(sys.modules, fake), contextlib.redirect_stdout(out), \
                     mock.patch.object(run_detection, "ROOT", root), mock.patch.object(benchmark_speed, "ROOT", root):
-                _Detector.devices = []
+                _Detector.devices, _Detector.classes = [], []
                 with mock.patch.object(sys, "argv", argv):
                     run_detection.main()
                 with mock.patch.object(sys, "argv", [*argv, "--frames", "2"]), \
                         mock.patch.object(benchmark_speed, "build_embedder", lambda *a, **k: _Embedder()):
                     benchmark_speed.main()  # no MOT17-04 here, so the first sequence
+                (root / "w.pt").write_bytes(b"replaced")
+                with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(out), \
+                        self.assertRaises(SystemExit):
+                    benchmark_speed.main()
+            self.assertIn("outdated", out.getvalue())
+            self.assertTrue(all(c == [3] for c in _Detector.classes))
             self.assertEqual(set(_Detector.devices), {"cpu"})
             side = json.loads((root / "cache/D/dets/det/A.json").read_text())
             self.assertEqual((side["device"], side["gpu"]), ("cpu", None))
@@ -327,6 +348,7 @@ class Scripts(unittest.TestCase):
             speed = json.loads((root / "results/D__det/speed.json").read_text())
             self.assertEqual((speed["device"], speed["gpu_name"], speed["detector_gpu"], speed["sequence"]),
                              ("cpu", None, None, "A"))
+            self.assertEqual(speed["detector_fingerprint"], side["fingerprint"])
             m = speed["reid"]["m"]
             self.assertEqual((m["device"], m["gpu"], m["ms_per_crop_bs32"], m["crops_per_frame"]),
                              ("cpu", None, None, 2))

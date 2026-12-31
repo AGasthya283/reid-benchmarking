@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 from reidbench.cache import Cache  # noqa: E402
 from reidbench.config import load_config  # noqa: E402
 from reidbench.data import load_sequences  # noqa: E402
-from reidbench.detect import load_dets  # noqa: E402
+from reidbench.detect import load_detector, load_dets  # noqa: E402
 from reidbench.gpu import GpuMonitor, cpu_name, resolve_device  # noqa: E402
 from reidbench.reid.backends import build_embedder, fingerprint  # noqa: E402
 
@@ -85,11 +85,15 @@ def time_reid(emb, imgs, fids, frame_boxes) -> dict:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", help="default: $REIDBENCH_CONFIG or configs/benchmark.yaml")
+    ap.add_argument("--detector", metavar="NAME", help="default: 'detector' in the config")
     ap.add_argument("--device", choices=["auto", "cpu", "cuda"], help="default: 'device' in the config")
     ap.add_argument("--seq", help="default: MOT17-04 if it is there, else the first sequence")
     ap.add_argument("--frames", type=int, default=30)
     a = ap.parse_args()
-    cfg = load_config(a.config)
+    try:
+        cfg = load_config(a.config, a.detector)
+    except ValueError as e:
+        ap.error(str(e))
     device = resolve_device(a.device or cfg["device"])
     threads = cfg.get("threads", 4)
     seqs = load_sequences(ROOT / cfg["dataset"]["split_dir"])
@@ -98,22 +102,25 @@ def main():
     if name not in by_name:
         ap.error(f"unknown sequence {name} (known: {', '.join(by_name)})")
     seq = by_name[name]
-    d = load_dets(Cache(cfg, ROOT).dets(seq.name))
+    cache = Cache(cfg, ROOT)
+    if cache.dets(seq.name).exists() and not cache.dets_current(seq.name):
+        ap.error(f"detections of {seq.name} are outdated: run scripts/run_detection.py first")
+    d = load_dets(cache.dets(seq.name))
     a.frames = min(a.frames, seq.length)
     fids = list(range(1, a.frames + 1))
     imgs = {f: seq.image(f) for f in fids}
     out = {"cpu": cpu_name(), "threads": threads, "sequence": seq.name,
-           "frames": a.frames, "device": device, "gpu_name": None, "detector_gpu": None, "reid": {}}
+           "frames": a.frames, "device": device, "gpu_name": None, "detector_gpu": None,
+           "detector_fingerprint": cache.det_fingerprint(), "reid": {}}
 
     import torch
-    from ultralytics import YOLO
 
     torch.set_num_threads(threads)
     if device == "cuda":
         out["gpu_name"] = torch.cuda.get_device_name(0)
     dc = cfg["detector"]
-    det = YOLO(str(ROOT / dc["weights"]))
-    kw = dict(imgsz=dc["imgsz"], conf=dc["conf"], iou=dc["nms_loose"], classes=[0], max_det=1000,
+    det = load_detector(ROOT / dc["weights"], trusted=True)
+    kw = dict(imgsz=dc["imgsz"], conf=dc["conf"], iou=dc["nms_loose"], classes=dc["classes"], max_det=1000,
               agnostic_nms=True, verbose=False, device="cuda:0" if device == "cuda" else "cpu")
     det.predict(imgs[1], **kw)
     monitor = GpuMonitor() if device == "cuda" else None

@@ -15,6 +15,7 @@ import yaml
 
 from test_metrics import ROOT
 
+from reidbench import register
 from reidbench.config import load_config
 from reidbench.reid import backends
 
@@ -198,7 +199,7 @@ class Backends(Temp):
 class AddCheckpoint(Temp):
     def run_cli(self, *args):
         out = io.StringIO()
-        with mock.patch.object(backends, "ROOT", self.tmp), mock.patch.object(add_checkpoint, "ROOT", self.tmp), \
+        with mock.patch.object(backends, "ROOT", self.tmp), mock.patch.object(register, "ROOT", self.tmp), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = add_checkpoint.main([*args, "--config", str(self.config), "--device", "cpu"])
         return code, out.getvalue()

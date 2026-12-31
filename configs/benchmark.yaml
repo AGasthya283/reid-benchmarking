@@ -11,13 +11,25 @@ dataset:
   eval_classes: [pedestrian]
   benchmark: MOT17         # evaluation rules: MOT15 | MOT16 | MOT17 | MOT20
 
+# Default detector. Choose another one with --detector NAME or in the dashboard sidebar.
 detector:
-  name: yolo26l_1280
-  weights: weights/yolo26l.pt   # COCO-pretrained Ultralytics YOLO26-L, class 0 (person)
-  imgsz: 1280
+  name: yolov8n_640
+  weights: weights/yolov8n.pt   # COCO-pretrained Ultralytics YOLOv8 nano
+  imgsz: 640
+  classes: [0]              # person
   conf: 0.10                # TrackTrack / ByteTrack-style low floor; each tracker applies its own thresholds
   nms_loose: 0.95           # loose set (TrackTrack "deleted detection" recovery)
   nms_std: 0.80             # standard set fed to every tracker
+
+# Other detectors; missing keys are taken from the default one. Add your own in the dashboard ("Models") or with
+# scripts/add_detector.py (writes configs/detectors/<name>.yaml).
+detectors:
+  yolo26l_1280:             # used for the published results
+    weights: weights/yolo26l.pt
+    imgsz: 1280
+  yolo26n_960:
+    weights: weights/yolo26n.pt
+    imgsz: 960
 
 # Appearance models. Every model sees the same detections; embeddings are cached per model.
 # To add a checkpoint without editing this file: scripts/add_checkpoint.py (writes configs/checkpoints/<name>.yaml).
@@ -25,6 +37,14 @@ detector:
 #                  onnxruntime, so all models are timed on the same runtime.
 # runtime: torch -> run the PyTorch model directly.
 reid_models:
+  osnet_ain_x1_0_msmt17:    # default: the first model in this list
+    description: "OSNet-AIN x1.0, MSMT17 (ONNX)"
+    backend: onnx
+    weights: weights/osnet_ain_x1_0_msmt17.onnx
+    input_hw: [256, 128]
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+    rgb: true
   yolo26n_reid:
     description: "yolo26n-reid.onnx (stand-in: YOLO26n-cls ImageNet embedding, see scripts/export_yolo26n_reid_onnx.py)"
     backend: onnx

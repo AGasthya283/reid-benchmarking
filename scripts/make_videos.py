@@ -24,13 +24,17 @@ from reidbench.viz import load_gt, load_mot, render_sequence_video  # noqa: E402
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", help="default: env REIDBENCH_CONFIG, else configs/benchmark.yaml")
+    ap.add_argument("--detector", metavar="NAME", help="default: 'detector' in the config")
     ap.add_argument("--raw", action="store_true")
     ap.add_argument("--tracked", action="store_true")
     ap.add_argument("--runs", nargs="*", help="tracker__reid tags (default: all evaluated runs)")
     ap.add_argument("--seqs", nargs="*")
     ap.add_argument("--scale", type=float, default=0.5)
     a = ap.parse_args()
-    cfg = load_config(a.config)
+    try:
+        cfg = load_config(a.config, a.detector)
+    except ValueError as e:
+        ap.error(str(e))
     seqs = load_sequences(ROOT / cfg["dataset"]["split_dir"], a.seqs)
     run_dir = ROOT / "results" / f"{cfg['dataset']['name']}__{cfg['detector']['name']}"
 

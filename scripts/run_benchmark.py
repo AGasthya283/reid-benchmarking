@@ -135,7 +135,11 @@ def stage_track(cfg, seqs, trackers, models, force=False):
                 raise SystemExit(f"[track] {name}: embeddings missing or outdated for {', '.join(outdated)}: "
                                  "run the embed stage first")
             data.mkdir(parents=True, exist_ok=True)
-            (base / tag / "inputs.json").unlink(missing_ok=True)  # rewritten when the run is complete
+            for p in (base / tag / "inputs.json", timing_p):  # rewritten when the run is complete
+                p.unlink(missing_ok=True)
+            old = read_json(base.parent / "metrics.json")
+            if old.pop(tag, None):  # the scores of the tracks that are being replaced
+                (base.parent / "metrics.json").write_text(json.dumps(old, indent=1))
             timing = {}
             for s in seqs:
                 warps = np.load(cache.gmc(s.name))
@@ -184,6 +188,7 @@ def stage_report(cfg, seqs):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", help="default: $REIDBENCH_CONFIG or configs/benchmark.yaml")
+    ap.add_argument("--detector", metavar="NAME", help="default: 'detector' in the config")
     ap.add_argument("--stages", nargs="*", default=["gmc", "embed", "track", "eval", "report"])
     ap.add_argument("--reid", nargs="*", help="subset of reid_models (+ 'none' for the no-ReID baseline)")
     ap.add_argument("--trackers", nargs="*")
@@ -191,7 +196,10 @@ def main(argv=None):
     ap.add_argument("--force", action="store_true", help="re-run embedding and tracking even if cached")
     ap.add_argument("--device", choices=["auto", "cpu", "cuda"], help="default: 'device' in the config")
     a = ap.parse_args(argv)
-    cfg = load_config(a.config)
+    try:
+        cfg = load_config(a.config, a.detector)
+    except ValueError as e:
+        ap.error(str(e))
     seqs = load_sequences(ROOT / cfg["dataset"]["split_dir"], a.seqs or cfg["dataset"].get("sequences"))
     if a.seqs and set(a.seqs) < {s.name for s in load_sequences(ROOT / cfg["dataset"]["split_dir"],
                                                                  cfg["dataset"].get("sequences"))}:
@@ -203,6 +211,12 @@ def main(argv=None):
                                 ("sequence", a.seqs or [], [s.name for s in seqs])):
         if set(chosen) - set(known):
             ap.error(f"unknown {what}: {', '.join(sorted(set(chosen) - set(known)))} (known: {', '.join(known)})")
+    cache = Cache(cfg, ROOT)
+    stale = [s.name for s in seqs if cache.dets(s.name).exists() and not cache.dets_current(s.name)]
+    if stale and set(a.stages) - {"gmc"}:
+        name = cfg["detector"]["name"]
+        raise SystemExit(f"detections of {name} are outdated for {', '.join(stale)} (the detector file or its settings "
+                         f"changed): run scripts/run_detection.py --detector {name} first")
     if "gmc" in a.stages:
         stage_gmc(cfg, seqs)
     if "embed" in a.stages:
