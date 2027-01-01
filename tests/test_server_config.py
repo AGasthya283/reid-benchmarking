@@ -23,6 +23,10 @@ class ServerConfig(unittest.TestCase):
     def test_port_is_valid(self):
         self.assertIn(self.cfg.getint("server", "port"), range(1024, 65536))
 
+    def test_light_and_dark_mode_still_follow_the_browser(self):
+        self.assertNotIn("theme", self.cfg)  # any option in [theme] switches this off
+        self.assertEqual(self.cfg["theme.light"]["primaryColor"], self.cfg["theme.dark"]["primaryColor"])
+
     def test_overrides_are_documented(self):
         for name in ("STREAMLIT_SERVER_ADDRESS", "STREAMLIT_SERVER_PORT"):
             self.assertIn(name, README)

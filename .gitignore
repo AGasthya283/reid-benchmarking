@@ -50,3 +50,7 @@ __pycache__/
 !/docs/screenshots/live.png
 !/docs/screenshots/bench.png
 !/docs/screenshots/videos.png
+!/docs/screenshots/leaderboard.png
+!/docs/screenshots/models.png
+!/docs/screenshots/live_vehicles.png
+!/docs/screenshots/live_boats.png
