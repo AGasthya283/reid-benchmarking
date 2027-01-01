@@ -4,7 +4,7 @@ A ready-made benchmark for **re-identification (ReID) checkpoints inside multi-o
 trackers**, for people, vehicles and ships. Upload a checkpoint or a detector in the dashboard, or register it with one command, and
 benchmark it in every tracker with MOTA, MOTP, HOTA, IDF1, IDP, IDR and ID switches
 ([how to](#benchmark-your-own-models)).
-There are published results for people (MOT17), [cars](#vehicle-tracking-on-trafficmot) (TrafficMOT) and
+There are published results for people ([MOT17](#more-person-reid-models-with-yolo26-l)), [cars](#vehicle-tracking-on-trafficmot) (TrafficMOT) and
 [ships](#ship-tracking-on-seadronessee) (SeaDronesSee); KITTI is supported too ([datasets](#people-vehicles-and-ships)). All paths are relative to the repository root.
 
 The defaults are **YOLOv8 nano** as detector and **OSNet-AIN x1.0** (MSMT17) as ReID model
@@ -81,6 +81,43 @@ FPS was measured as above, here with about 40 people per frame.
   although detection ran on a GPU instead of a CPU and the metrics of this repository replaced TrackEval.
 - **OSNet-AIN is on par with the ReID models of the main grid**: within 0.3 HOTA of the best one in every tracker. It
   saves 27 ID switches in FastTracker and 5 in Deep OC-SORT, compared with no ReID.
+
+### More person ReID models with YOLO26-L
+
+MOT17-50, the YOLO26-L detector of the main grid, NVIDIA GTX 1050 Ti. `bash scripts/setup.sh --extra-reid` fetches the
+four extra models. Full tables:
+[`results/MOT17-50__yolo26l_1280.people/RESULTS.md`](results/MOT17-50__yolo26l_1280.people/RESULTS.md).
+
+| Tracker | ReID | HOTA | MOTA | MOTP | IDF1 | IDP | IDR | IDSW | ReID ms/crop | FPS |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Deep OC-SORT | none | 43.49 | 36.03 | 84.02 | 50.00 | 81.63 | 36.03 | 121 | - | 6.76 |
+| Deep OC-SORT | OSNet-AIN (default) | 43.72 | 36.04 | 84.01 | 50.34 | 82.20 | 36.28 | 116 | 4.5 | 2.60 |
+| Deep OC-SORT | OSNet-AIN, three datasets | 43.61 | 36.08 | 84.01 | 50.12 | 81.80 | 36.13 | 113 | 4.5 | 2.61 |
+| Deep OC-SORT | OSNet x0.25 | 43.60 | 36.04 | 84.01 | 50.16 | 81.91 | 36.15 | 116 | 1.2 | 4.21 |
+| Deep OC-SORT | fast-reid BoT (S50) | **43.83** | 36.06 | 84.03 | 50.55 | 82.52 | 36.43 | 109 | 20.0 | 0.95 |
+| Deep OC-SORT | fast-reid SBS (S50), DanceTrack | 43.72 | 36.07 | 84.01 | 50.40 | 82.26 | 36.33 | 115 | 29.9 | 0.66 |
+| TrackTrack | OSNet-AIN (default) | 47.82 | 39.98 | 82.99 | 55.36 | 81.23 | 41.99 | 89 | 4.5 | 2.60 |
+| TrackTrack | OSNet-AIN, three datasets | 47.81 | 39.93 | 82.96 | 55.26 | 81.08 | 41.91 | 87 | 4.5 | 2.61 |
+| TrackTrack | OSNet x0.25 | **47.89** | 40.04 | 82.96 | 55.40 | 81.17 | 42.05 | 88 | 1.2 | 4.21 |
+| TrackTrack | fast-reid BoT (S50) | 47.71 | 39.83 | 83.13 | 55.51 | 82.32 | 41.87 | 88 | 20.0 | 0.95 |
+| TrackTrack | fast-reid SBS (S50), DanceTrack | 47.59 | 39.94 | 83.05 | 55.51 | 81.82 | 42.00 | 94 | 29.9 | 0.66 |
+| FastTracker | none | 45.29 | 37.05 | 82.00 | 52.01 | 75.52 | 39.66 | 170 | - | 6.86 |
+| FastTracker | OSNet-AIN (default) | 46.22 | 37.22 | 82.04 | 53.26 | 77.32 | 40.62 | 143 | 4.5 | 2.62 |
+| FastTracker | OSNet-AIN, three datasets | 46.22 | 37.22 | 82.03 | 53.26 | 77.32 | 40.62 | 144 | 4.5 | 2.62 |
+| FastTracker | OSNet x0.25 | 46.22 | 37.22 | 82.03 | 53.26 | 77.33 | 40.62 | 143 | 1.2 | 4.24 |
+| FastTracker | fast-reid BoT (S50) | 46.22 | 37.19 | 82.04 | 53.25 | 77.32 | 40.60 | 143 | 20.0 | 0.95 |
+| FastTracker | fast-reid SBS (S50), DanceTrack | 46.15 | 37.13 | 82.04 | 53.15 | 77.16 | 40.54 | 145 | 29.9 | 0.66 |
+
+FPS was measured as above. "Three datasets" are MSMT17, Market-1501 and CUHK03; the models without a dataset name were
+trained on MSMT17. None of them was trained on MOT17. In FastTracker four of the models share the best HOTA.
+
+- **The choice of ReID model hardly matters here.** Within one tracker the five models differ by at most 0.30 HOTA, and
+  a different one leads in Deep OC-SORT and in TrackTrack. Seven sequences are too few to call that a ranking.
+- **Using ReID at all helps more:** compared with no ReID, FastTracker gains about 0.9 HOTA and saves 25 to 27 ID
+  switches; Deep OC-SORT gains 0.1 to 0.3 HOTA and saves 5 to 12.
+- **The smallest model is the best value.** OSNet x0.25 scores within 0.12 HOTA of the default model in every tracker and
+  needs about a quarter of its time per person. The two fast-reid models take 4 to 7 times as long as the default, with
+  no consistent gain.
 
 ### Vehicle tracking on TrafficMOT
 
@@ -274,6 +311,7 @@ git clone <this repo> reid-benchmarking && cd reid-benchmarking
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt       # NVIDIA GPU: read "GPU" below first
 bash scripts/setup.sh                 # pinned third-party ReID code, weights, MOT17-50 (sha256-checked)
+                                      # add --extra-reid to fetch and register four more person ReID models (710 MB)
 python scripts/run_detection.py       # stage 1, cached in cache/           (yolo26l_1280: ~30 min on 4 CPU cores)
 python scripts/run_benchmark.py       # GMC -> embeddings -> tracking -> evaluation -> RESULTS.md
 python scripts/benchmark_speed.py     # isolated speed numbers -> speed.json (then re-run --stages report); --reid NAME for one model
@@ -389,6 +427,16 @@ git-ignored and recreated by `scripts/setup.sh` and the pipeline.
 | `osnet_x1_0_msmt17` | [KaiyangZhou/deep-person-reid](https://github.com/KaiyangZhou/deep-person-reid) @ f8cd150 | `osnet_x1_0_msmt17.pth` (torchreid model zoo) | 256x128 | official link is Google Drive; setup uses a byte-identical GitHub copy (sha256 checked; found identical in two independent repos; 1041-class MSMT17 head) |
 | `fastreid_sbs_r50ibn_msmt17` | [JDAI-CV/fast-reid](https://github.com/JDAI-CV/fast-reid) @ c9bc3ce | `msmt_sbs_R50-ibn.pth` (fast-reid v0.1.1 model zoo) | 384x128 | the zoo checkpoint uses the pre-refactor key `heads.bnneck.*`; fast-reid's own `Checkpointer` **silently skips it** (leaving a random BNNeck and cosine similarities of ~0.98 between everyone). We remap to `heads.bottleneck.0.*` and load strictly |
 
+`bash scripts/setup.sh --extra-reid` adds four more, for people ([scores](#more-person-reid-models-with-yolo26-l), licences
+in [`references.bib`](references.bib)). Use these keys with `--reid`:
+
+| key | code | weights | input | trained on |
+|---|---|---|---|---|
+| `osnet_ain_x1_0_multi` | deep-person-reid | `osnet_ain_ms_m_c.pth` | 256x128 | MSMT17, Market-1501 and CUHK03 |
+| `osnet_x0_25_msmt17` | deep-person-reid | `osnet_x0_25_msmt17.pth` | 256x128 | MSMT17 |
+| `fastreid_bot_s50_msmt17` | fast-reid | `msmt_bot_S50.pth` | 256x128 | MSMT17 |
+| `fastreid_sbs_s50_dance` | fast-reid | `dance_sbs_S50.pth` | 384x128 | DanceTrack; built with the MSMT17 config of the same architecture |
+
 The PyTorch models are exported to ONNX once and run with onnxruntime (`runtime: onnx`); the export
 is checked against PyTorch (cosine >= 0.9999) every time it is loaded. Set `runtime: torch` to run
 PyTorch directly. `scripts/sanity_reid.py` gives identical results for both runtimes.
@@ -479,7 +527,7 @@ The keys below point to them.
 | Evaluation | `bernardin2008clearmot`, `luiten2021hota`, `luiten2020trackeval` |
 | ReID models | `zhou2022osnetain`, `zhou2019osnet`, `zhou2019torchreid`, `he2023fastreid` |
 | Detectors | `jocher2023yolov8`, `jocher2026yolo26`; `ge2021yolox` (mentioned for comparison only) |
-| Checkpoints | `ckpt_yolov8n`, `ckpt_yolov8n_sdsmot`, `ckpt_osnet_ain_msmt17`, `ckpt_osnet_ain_vehicle`, `ckpt_osnet_msmt17`, `ckpt_fastreid_sbs_msmt17`, `ckpt_yolo26` |
+| Checkpoints | `ckpt_yolov8n`, `ckpt_yolov8n_sdsmot`, `ckpt_osnet_ain_msmt17`, `ckpt_osnet_ain_vehicle`, `ckpt_osnet_msmt17`, `ckpt_fastreid_sbs_msmt17`, `ckpt_yolo26`; with `--extra-reid`: `ckpt_osnet_ain_multi`, `ckpt_osnet_x025_msmt17`, `ckpt_fastreid_bot_s50_msmt17`, `ckpt_fastreid_sbs_s50_dance` (from the release of `lv2024diffmot`) |
 
 ### Dataset credits
 
@@ -496,6 +544,9 @@ research and education only.
 | VeRi, VERI-Wild | training data of the vehicle OSNet-AIN weights | `liu2018provid`, `lou2019veriwild` | given on request, non-commercial purposes only |
 | CompCars | training data of the vehicle OSNet-AIN weights | `yang2015compcars` | non-commercial research only |
 | VMMRdb | training data of the vehicle OSNet-AIN weights | `tafazzoli2017vmmrdb` | MIT |
+| Market-1501 | training data of the multi-source OSNet-AIN weights | `zheng2015market` | licence not specified on the official page; used here for non-commercial research and education only |
+| CUHK03 | training data of the multi-source OSNet-AIN weights | `li2014deepreid` | licence not found, the official page could not be opened; used here for non-commercial research and education only |
+| DanceTrack | training data of the fast-reid SBS(S50) weights | `sun2022dancetrack` | annotations CC BY 4.0; non-commercial research only |
 | MSMT17 | training data of the OSNet, OSNet-AIN and FastReID weights | `wei2018msmt17` | scientific research only, no commercial use, no redistribution |
 | COCO | training data of the YOLOv8 and YOLO26 detectors | `lin2014coco` | annotations CC BY 4.0; images follow the Flickr terms of use |
 | ImageNet | training data of the YOLO26n-cls stand-in | `russakovsky2015imagenet` | not confirmed from the official site; used here for non-commercial research and education only |

@@ -170,6 +170,77 @@
   note   = {File osnet\_ain\_x1\_0\_vehicle\_reid.onnx, storage version 2022.1. Licence: MIT. Trained on VeRi, VERI-Wild, CompCars and VMMRdb according to the source repository; used here for non-commercial research and education only}
 }
 
+@misc{ckpt_osnet_ain_multi,
+  author = {Zhou, Kaiyang and Yang, Yongxin and Cavallaro, Andrea and Xiang, Tao},
+  title  = {{OSNet-AIN} x1.0 trained on {MSMT17}, {Market-1501} and {CUHK03}},
+  year   = {2022},
+  url    = {https://drive.usercontent.google.com/download?id=1YjJ1ZprCmaKG6MH2P9nScB9FL_Utf9t1&export=download&confirm=t},
+  note   = {File osnet\_ain\_ms\_m\_c.pth, SHA-256 65230b1b447240c8b9ee57bad249f63cad12e60c92f8511c427b4740fbf2f7f5. Torchreid model zoo. Licence not specified for the weights (code: MIT); used here for non-commercial research and education only}
+}
+
+@misc{ckpt_osnet_x025_msmt17,
+  author = {Zhou, Kaiyang and Yang, Yongxin and Cavallaro, Andrea and Xiang, Tao},
+  title  = {{OSNet} x0.25 trained on all images of {MSMT17}},
+  year   = {2019},
+  url    = {https://huggingface.co/kaiyangzhou/osnet/resolve/a5c5cc037c24235cda3b21085b93ad77c9616224/osnet_x0_25_msmt17_combineall_256x128_amsgrad_ep150_stp60_lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth},
+  note   = {File osnet\_x0\_25\_msmt17.pth, SHA-256 cf55163d78fc44c62c82f85ab62d39f10438679b5abe8c698ae08cfa84aa6e18. The author's weights repository on Hugging Face, revision a5c5cc0. Licence: MIT; used here for non-commercial research and education only, because of the MSMT17 terms}
+}
+
+@misc{ckpt_fastreid_bot_s50_msmt17,
+  author = {He, Lingxiao and Liao, Xingyu and Liu, Wu and Liu, Xinchen and Cheng, Peng and Mei, Tao},
+  title  = {{BoT} ({S50}) trained on {MSMT17}},
+  year   = {2020},
+  url    = {https://github.com/JDAI-CV/fast-reid/releases/download/v0.1.1/msmt_bot_S50.pth},
+  note   = {File msmt\_bot\_S50.pth, SHA-256 a3e52441729f368667fac9402cf6aa72cdd466595cd1e2a89aebcfb4c993abe8. FastReID v0.1.1 model zoo. Licence not specified for the weights (code: Apache-2.0); used here for non-commercial research and education only}
+}
+
+@misc{ckpt_fastreid_sbs_s50_dance,
+  author = {Maggiolino, Gerard and Ahmad, Adnan and Cao, Jinkun and Kitani, Kris},
+  title  = {{SBS} ({S50}) trained on {DanceTrack}},
+  year   = {2023},
+  url    = {https://github.com/Kroery/DiffMOT/releases/download/v1.0/dance_sbs_S50.pth},
+  note   = {File dance\_sbs\_S50.pth, SHA-256 004beb12f0dd9dcf355bc57f5b8cc66b6904fc6d5599fb41ee9403c4c659ab29. The Deep OC-SORT ReID model, copy in the DiffMOT v1.0 release. Licence not specified for the weights (code of both projects: MIT); used here for non-commercial research and education only}
+}
+
+@inproceedings{zheng2015market,
+  author    = {Zheng, Liang and Shen, Liyue and Tian, Lu and Wang, Shengjin and Wang, Jingdong and Tian, Qi},
+  title     = {Scalable Person Re-identification: A Benchmark},
+  booktitle = {IEEE International Conference on Computer Vision (ICCV)},
+  pages     = {1116--1124},
+  year      = {2015},
+  doi       = {10.1109/ICCV.2015.133},
+  note      = {Reference for the Market-1501 dataset. Licence not specified on the official page; used here for non-commercial research and education only}
+}
+
+@inproceedings{li2014deepreid,
+  author    = {Li, Wei and Zhao, Rui and Xiao, Tong and Wang, Xiaogang},
+  title     = {{DeepReID}: Deep Filter Pairing Neural Network for Person Re-identification},
+  booktitle = {IEEE Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages     = {152--159},
+  year      = {2014},
+  doi       = {10.1109/CVPR.2014.27},
+  note      = {Reference for the CUHK03 dataset. Licence not found, the official page could not be opened; used here for non-commercial research and education only}
+}
+
+@inproceedings{sun2022dancetrack,
+  author    = {Sun, Peize and Cao, Jinkun and Jiang, Yi and Yuan, Zehuan and Bai, Song and Kitani, Kris and Luo, Ping},
+  title     = {{DanceTrack}: Multi-Object Tracking in Uniform Appearance and Diverse Motion},
+  booktitle = {IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages     = {20961--20970},
+  year      = {2022},
+  doi       = {10.1109/CVPR52688.2022.02032},
+  note      = {Dataset terms: annotations CC BY 4.0, non-commercial research only}
+}
+
+@inproceedings{lv2024diffmot,
+  author    = {Lv, Weiyi and Huang, Yuhang and Zhang, Ning and Lin, Ruei-Sung and Han, Mei and Zeng, Dan},
+  title     = {{DiffMOT}: A Real-time Diffusion-based Multiple Object Tracker with Non-linear Prediction},
+  booktitle = {IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages     = {19321--19330},
+  year      = {2024},
+  doi       = {10.1109/CVPR52733.2024.01828}
+}
+
 @misc{ckpt_yolov8n,
   author = {{Ultralytics}},
   title  = {{YOLOv8n} pretrained weights},
