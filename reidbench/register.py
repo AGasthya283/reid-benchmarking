@@ -132,13 +132,16 @@ def _time_reid(emb, img, boxes):
 
 def register_reid(name, weights=None, *, backend=None, arch=None, fastreid_config=None, factory=None, input_hw=None,
                   mean=None, std=None, rgb=True, runtime=None, output=None, description=None, device="auto",
-                  config=None, force=False) -> dict:
+                  objects=None, config=None, force=False) -> dict:
+    if set(objects or []) - set(OBJECTS):
+        raise ValueError(f"unknown objects {sorted(set(objects) - set(OBJECTS))}; choose from {', '.join(OBJECTS)}")
     target, cfg = _target(name, "checkpoints", "reid_models", config, force)
     path = _find_weights(weights) if weights else None
     backend = backend or _infer_backend(path, factory, arch, fastreid_config)
     if path and not may_run_code(path) and backend not in ("onnx", "custom"):
         raise ValueError(f"{path.name} is named like an ONNX file, so it cannot be loaded as {backend}")
-    spec = {"description": description or name, "backend": backend, "runtime": runtime, "arch": arch,
+    spec = {"description": description or name, "objects": list(objects) if objects else None,
+            "backend": backend, "runtime": runtime, "arch": arch,
             "config": fastreid_config, "factory": factory, "output": output,
             "weights": _stored_path(path) if path else None,
             "input_hw": list(input_hw) if input_hw else None}

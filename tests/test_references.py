@@ -2,7 +2,11 @@
 
     python -m unittest discover -s tests
 """
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -46,7 +50,7 @@ class References(unittest.TestCase):
         datasets = {"milan2016mot16", "wei2018msmt17", "lin2014coco", "russakovsky2015imagenet",
                     "lealtaixe2015mot15", "dendorfer2020mot20", "geiger2012kitti", "varga2022seadronessee",
                     "liu2024trafficmot", "zheng2015market", "li2014deepreid", "sun2022dancetrack",
-                    "liu2018provid", "lou2019veriwild", "yang2015compcars", "tafazzoli2017vmmrdb"}
+                    "liu2018provid", "lou2019veriwild", "liu2016deep", "yang2015compcars", "tafazzoli2017vmmrdb"}
         for key, (_, fields) in entries().items():
             if key in datasets or key.startswith("ckpt_"):
                 with self.subTest(key=key):
@@ -69,10 +73,47 @@ class References(unittest.TestCase):
                                         + re.escape(name.replace("\\_", "_")) + rf" {digest}\n")
 
     def test_extra_models_are_registered_after_the_download(self):
-        extra = SETUP.split('= "--extra-reid" ]', 1)[1].split("\nfi\n", 1)[0]
-        fetched = re.findall(r"weights/([\w.-]+) [0-9a-f]{64}\b", extra)
-        self.assertEqual(len(fetched), 4)
-        self.assertEqual(sorted(re.findall(r"^  register \w+ (\S+)", extra, re.M)), sorted(fetched))
+        for option, count in (("extra", 4), ("vehicle", 3)):
+            with self.subTest(option=option):
+                block = SETUP.split(f'if [ -n "${option}" ]', 1)[1].split("\nfi\n", 1)[0]
+                fetched = re.findall(r"weights/([\w.-]+) [0-9a-f]{64}\b", block)
+                self.assertEqual(len(fetched), count)
+                self.assertEqual(sorted(re.findall(r"^  register \w+ (\S+)", block, re.M)), sorted(fetched))
+
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_setup_options(self):
+        """Runs setup.sh in an empty folder with stand-ins for every command that downloads or loads something."""
+        extra = {"osnet_ain_x1_0_multi", "osnet_x0_25_msmt17", "fastreid_bot_s50_msmt17", "fastreid_sbs_s50_dance"}
+        vehicle = {"fastreid_sbs_r50ibn_veri", "fastreid_bot_r50ibn_vehicleid", "fastreid_bot_r50ibn_veriwild"}
+        for options, expected in (([], set()), (["--extra-reid"], extra), (["--vehicle-reid"], vehicle),
+                                  (["--vehicle-reid", "--extra-reid"], extra | vehicle), (["--vehicles"], None)):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                for folder in ("bin", "scripts", "data/MOT17-50"):
+                    (root / folder).mkdir(parents=True)
+                (root / "scripts" / "setup.sh").write_text(SETUP, encoding="utf-8")
+                stubs = {"git": 'if [ "$1" = clone ]; then mkdir -p "$4/.git"; fi', "sha256sum": "cat > /dev/null",
+                         "curl": 'while [ "$1" != -o ]; do shift; done; : > "$2"', "unzip": "exit 1",
+                         "python": f'echo "$*" >> "{root}/calls"'}
+                for name, body in stubs.items():
+                    (root / "bin" / name).write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
+                    (root / "bin" / name).chmod(0o755)
+                path = f"{root / 'bin'}:{os.environ['PATH']}"
+                if any(shutil.which(name, path=path) != str(root / "bin" / name) for name in stubs):
+                    self.skipTest("programs cannot run in the temporary folder, so the real commands would be used")
+                out = subprocess.run(["bash", str(root / "scripts" / "setup.sh"), *options], capture_output=True,
+                                     text=True, env={**os.environ, "PATH": path})
+                if expected is None:
+                    self.assertEqual(out.returncode, 2)
+                    self.assertIn("usage:", out.stdout)
+                    self.assertFalse((root / "weights").exists())
+                    continue
+                self.assertEqual(out.returncode, 0, out.stderr)
+                calls = [c for c in (root / "calls").read_text(encoding="utf-8").splitlines() if "add_checkpoint" in c]
+                self.assertEqual({re.search(r"--name (\S+)", c)[1] for c in calls}, expected)
+                self.assertEqual(len(calls), len(expected))
+                for call in calls:
+                    self.assertEqual("--objects car boat" in call, re.search(r"--name (\S+)", call)[1] in vehicle)
 
 
 if __name__ == "__main__":

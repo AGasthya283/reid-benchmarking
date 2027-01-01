@@ -128,6 +128,25 @@ class TrackerTest(unittest.TestCase):
         runner = make_runner("tracktrack", {**cfg, "data_path": "other/"}, seq, True)
         self.assertEqual(runner.t.args.data_path, "other/")
 
+    def test_tracktrack_covariance_when_driving_forward(self):
+        """Camera motion that zooms in on every frame must not break the filter of a long track."""
+        from reidbench.trackers.tracktrack.cmc import apply_cmc
+        from reidbench.trackers.tracktrack.kalman_filter import KalmanFilter
+
+        rng, kf = np.random.default_rng(0), KalmanFilter()
+        box = np.array([600.0, 200.0, 60.0, 50.0])
+        track = SimpleNamespace()
+        track.mean, track.covariance = kf.initiate(box)
+        zoom = 1.02
+        for _ in range(1500):
+            c, s = zoom * np.cos(0.002), zoom * np.sin(0.002)
+            rot = np.array([[c, -s], [s, c]])
+            apply_cmc([track], np.column_stack([rot, box[:2] - rot @ box[:2]]))
+            mean, cov = kf.predict(track.mean, track.covariance)
+            track.mean, track.covariance = kf.update(mean, cov, box + rng.normal(0, 0.5, 4), 0.9)
+            np.testing.assert_allclose(track.covariance, track.covariance.T, atol=1e-9)
+            self.assertGreater(np.linalg.eigvalsh(track.covariance).min(), 0)
+
     def test_online_matches_batch(self):
         from reidbench.online import CachedSource, OnlineTracker
 

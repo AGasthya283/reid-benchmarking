@@ -347,6 +347,11 @@ class FastReIDEmbedder(_TorchEmbedder):
         # an ONNX export is made on the CPU
         cfg.MODEL.DEVICE = "cpu" if kw.get("runtime") == "onnx" else resolve_device(device)
         cfg.MODEL.WEIGHTS = str(_resolve(weights))
+        sd = _load_checkpoint(cfg.MODEL.WEIGHTS)
+        sd = sd.get("model", sd)
+        # Some zoo files were trained with the learned form of the pooling that today's config names.
+        if "heads.pool_layer.p" in sd and cfg.MODEL.HEADS.POOL_LAYER == "GeneralizedMeanPooling":
+            cfg.MODEL.HEADS.POOL_LAYER = "GeneralizedMeanPoolingP"
         cfg.freeze()
         import torch
 
@@ -355,8 +360,6 @@ class FastReIDEmbedder(_TorchEmbedder):
         # ``heads.bottleneck.0``. fast-reid's
         # Checkpointer silently skips such keys (leaving a freshly initialised BNNeck), so remap them
         # and load strictly.
-        sd = _load_checkpoint(cfg.MODEL.WEIGHTS)
-        sd = sd.get("model", sd)
         remap = {"heads.bnneck.": "heads.bottleneck.0."}
         fixed = {}
         for k, v in sd.items():
