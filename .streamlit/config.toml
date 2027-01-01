@@ -8,3 +8,12 @@ maxUploadSize = 1024
 
 [browser]
 gatherUsageStats = false
+
+# Blue buttons and sliders, because red marks ID switches in the videos. Set for both themes and not under [theme],
+# which would turn off following the browser's light or dark mode.
+# Older Streamlit versions ignore these two sections and keep their red.
+[theme.light]
+primaryColor = "#2a78d6"
+
+[theme.dark]
+primaryColor = "#2a78d6"

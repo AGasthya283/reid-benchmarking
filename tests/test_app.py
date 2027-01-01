@@ -1,8 +1,10 @@
 """Runs every page of the Streamlit app: as committed, and with a tiny dataset, caches and results in a temp dir."""
+import ast
 import contextlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -212,6 +214,45 @@ class StreamlitAppTest(unittest.TestCase):
             with self.subTest(page):
                 self.clean(at.sidebar.radio[0].set_value(page).run())
 
+    def test_sidebar_layout(self):
+        at = self.project_app("Leaderboard")
+        text = "\n".join(c.value for c in at.sidebar.caption)
+        self.assertRegex(text, r"Dataset `SYN` · detector `det`")
+        self.assertRegex(text, r"Evaluated runs: [1-9]")
+        caches = next(e for e in at.sidebar.expander if "Embedding caches" in e.label)
+        ready, total = map(int, re.search(r"(\d+) of (\d+) ready", caches.label).groups())
+        counts = re.findall(r"`[^`]+` (\d+)/(\d+)", "\n".join(c.value for c in caches.caption))
+        self.assertEqual(len(counts), total)  # every model is listed, ready or not
+        self.assertEqual(sum(done == of for done, of in counts), ready)
+
+    def test_tabs_hold_their_own_content(self):
+        at = self.project_app("Models")
+        self.assertEqual([t.label for t in at.tabs], ["Detector", "ReID", "Benchmark"])
+        for tab, button in zip(at.tabs, (["Add detector"], ["Add ReID model"], [])):
+            self.assertEqual([b.label for b in tab.button], button)
+        self.assertIn("run_benchmark.py", at.tabs[2].code[0].value)
+        for speed in (None, {"reid": {"m1": {"ms_per_crop_bs32": 1.0}}, "cpu": cpu_name()}):
+            file = self.project / "results" / "SYN__det" / "speed.json"
+            old = file.read_text() if file.exists() else None
+            self.addCleanup(lambda f=file, o=old: f.unlink(missing_ok=True) if o is None else f.write_text(o))
+            file.unlink(missing_ok=True)
+            if speed:
+                file.write_text(json.dumps(speed))
+            with self.subTest(speed=bool(speed)):
+                at = self.project_app("Leaderboard")
+                self.assertEqual([t.label for t in at.tabs], ["All runs", "Per sequence"] + ["Speed"] * bool(speed))
+                self.assertEqual([len(t.dataframe) for t in at.tabs], [1] * len(at.tabs))
+
+    def test_navigation_has_every_page_once_and_in_group_order(self):
+        # the group headings are placed by position, so the groups must follow the order of the pages
+        at = self.project_app("Leaderboard")
+        names = [re.sub(r":material/\w+: ", "", o) for o in at.sidebar.radio[0].options]
+        tree = ast.parse(APP.read_text(encoding="utf-8"))
+        groups = next(ast.literal_eval(n.value) for n in tree.body
+                      if isinstance(n, ast.Assign) and n.targets[0].id == "PAGE_GROUPS")
+        self.assertEqual(names, [page for group in groups.values() for page in group])
+        self.assertEqual(names, list(PAGES))
+
     def test_repo_default_is_the_nano_detector(self):
         from reidbench.config import load_config
 
@@ -304,6 +345,42 @@ class StreamlitAppTest(unittest.TestCase):
         info = "".join(i.value for i in at.info)
         self.assertIn("results/SYN__new", info)
         self.assertIn("Results exist for: `det`", info)
+
+    def test_page_without_caches_says_what_to_run_and_which_detector_is_ready(self):
+        cfg = yaml.safe_load((self.project / "config.yaml").read_text())
+        cfg["detectors"] = {"new": {"weights": cfg["detector"]["weights"]}}
+        config = self.project / "two_detectors.yaml"
+        config.write_text(yaml.safe_dump(cfg))
+        dets = self.project / "cache" / "SYN" / "dets" / "new" / f"{SEQ}.npz"
+        self.addCleanup(shutil.rmtree, dets.parent, ignore_errors=True)
+        gmc = self.project / "cache" / "SYN" / "gmc" / f"{SEQ}.npy"
+        hidden = gmc.with_suffix(".hidden")
+        for page in ("Live replay", "Test bench", "Video viewer"):
+            with self.subTest(page):
+                at = self.app(self.project / "app" / APP.name, config)
+                at.sidebar.selectbox(key="detector").set_value("new").run()
+                at = self.clean(at.sidebar.radio[0].set_value(page).run())
+                text = "\n".join(m.value for m in [*at.main.warning, *at.main.info])
+                first, then = text.find("run_detection.py --detector new"), text.find("run_benchmark.py --detector new")
+                self.assertTrue(0 <= first < then, text)
+                self.assertIn("Ready to use here: `det`", text)
+                self.assertNotIn("weights", text)
+        cfg["detectors"]["new"]["weights"] = "weights/absent.pt"
+        config.write_text(yaml.safe_dump(cfg))
+        at = self.app(self.project / "app" / APP.name, config)
+        at.sidebar.selectbox(key="detector").set_value("new").run()
+        at = self.clean(at.sidebar.radio[0].set_value("Live replay").run())
+        self.assertRegex(at.main.warning[0].value, "weights of `new` are missing.*setup.sh.*run_detection.py")
+        dets.parent.mkdir(parents=True)  # with detections only the benchmark is left to run
+        shutil.copy(self.project / "cache" / "SYN" / "dets" / "det" / f"{SEQ}.npz", dets)
+        gmc.rename(hidden)  # camera motion is shared, so now no detector is ready
+        self.addCleanup(hidden.rename, gmc)
+        at = self.app(self.project / "app" / APP.name, config)
+        at.sidebar.selectbox(key="detector").set_value("new").run()
+        at = self.clean(at.sidebar.radio[0].set_value("Live replay").run())
+        self.assertNotIn("run_detection.py", at.main.warning[0].value)
+        self.assertIn("run_benchmark.py --detector new", at.main.warning[0].value)
+        self.assertEqual(len(at.main.info), 0)
 
     def test_results_picker(self):
         root = self.copy_project()

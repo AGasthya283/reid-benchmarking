@@ -12,7 +12,8 @@ Pages
                 uploaded clip and download the annotated result
   Models        add detectors and ReID checkpoints by uploading their files
 
-The dataset (people, vehicles or ships) and the detector picked in the sidebar are used by every page.
+The sidebar has the pages in three groups, the benchmark data (dataset, detector, set of results) that every page
+uses, and the status: outdated files, evaluated runs and embedding caches.
 """
 from __future__ import annotations
 
@@ -142,9 +143,41 @@ def dets_outdated(seq):
     return det_path(seq).exists() and not CACHE.dets_current(seq)
 
 
-def cached_ready(seq, reid):
-    ok = det_path(seq).exists() and not dets_outdated(seq) and gmc_path(seq).exists()
-    return ok and (reid == NO_REID or CACHE.emb_current(reid, seq))
+def cached_ready(seq, reid, cache=None):
+    cache = cache or CACHE
+    ok = cache.dets_current(seq) and cache.gmc(seq).exists()
+    return ok and (reid == NO_REID or cache.emb_current(reid, seq))
+
+
+def how_to_run():
+    """The commands that make what a page is missing. The benchmark needs the detections first."""
+    benchmark = f"`python scripts/run_benchmark.py {CLI}`"
+    if sequences() and all(CACHE.dets_current(s) for s in sequences()):
+        return f"Run {benchmark}."
+    weights, first = weights_file(CFG["detector"]), ""
+    if weights is not None and not weights.is_file():
+        first = (f"The weights of `{DET}` are missing, so get them first: run `scripts/setup.sh` or use the "
+                 "**Models** page. ")
+    return f"{first}Run `python scripts/run_detection.py {CLI}` and then {benchmark}."
+
+
+def suggest_detectors(names):
+    if names:
+        st.info(f"Ready to use here: {', '.join(f'`{d}`' for d in names)}. Pick one as **Detector** in the sidebar.")
+
+
+def detectors_with_caches(seqs, reids):
+    """Other detectors that a page can use now, for at least one of the sequences and ReID settings."""
+    caches = {d: Cache({**CFG, "detector": spec}, ROOT) for d, spec in DETECTORS.items() if d != DET}
+    return [d for d, cache in caches.items() if any(cached_ready(s, r, cache) for s in seqs for r in reids)]
+
+
+def detectors_with_tracks():
+    """Other detectors with tracks to show. The published results have scores only."""
+    return [d for d, spec in DETECTORS.items() if d != DET and any(
+        (run / "timing.json").exists() and (run / "data" / f"{s}.txt").exists()
+        for folder in result_sets({**CFG, "detector": spec}, ROOT).values()
+        for run in (folder / "trackers").glob("*__*") for s in sequences())]
 
 
 @st.cache_data
@@ -216,9 +249,53 @@ def reid_options(include_none=True):
     return REID_KEYS + ([NO_REID] if include_none else [])
 
 
+# -------------------------------------------------------------------------------------- page layout
+# sidebar groups: {heading: {page: icon}}
+PAGE_GROUPS = {
+    "Results": {"Leaderboard": ":material/leaderboard:", "Video viewer": ":material/compare:"},
+    "Try it out": {"Live replay": ":material/play_circle:", "Test bench": ":material/tune:",
+                   "Test videos": ":material/movie:"},
+    "Setup": {"Models": ":material/deployed_code:"},
+}
+PAGE_ICONS = {page: icon for group in PAGE_GROUPS.values() for page, icon in group.items()}
+
+
+def page_title(name):
+    st.title(f"{PAGE_ICONS[name]} {name}")
+
+
+def page_style():
+    """Only looks: without these rules the sidebar is a plain list of radio buttons that works the same."""
+    nav = ".st-key-page [role=radiogroup]"
+    text = "[data-testid=stMarkdownContainer]"
+    rules = [
+        "[data-testid=stMainBlockContainer] {padding-top: 3.5rem}",
+        "[data-testid=stMainBlockContainer] h1 {font-size: 2rem}",
+        "[data-testid=stMainBlockContainer] h3 {font-size: 1.35rem}",
+        f".st-key-page, .st-key-page > div, {nav} {{width: 100%}}",
+        f"{nav} {{gap: 2px}}",
+        f"{nav} > * {{width: 100%; position: relative}}",
+        f"{nav} label {{width: 100%; margin: 0; padding: 6px 10px; border-radius: 8px}}",
+        # the round button, in the markup of newer and of older Streamlit versions; never the page name
+        f"{nav} div:has(+ {text}), {nav} > label > div:first-child:not(:has({text})) {{display: none}}",
+        f"{nav} label:hover {{background: #8882}}",
+        f"{nav} label:has(input:checked) {{background: #2a78d62e}}",
+        f"{nav} label:has(input:checked) p {{font-weight: 600}}",
+        f"{nav} label:has(input:focus-visible) {{outline: 2px solid #2a78d6}}",
+    ]
+    first = 1
+    for heading, pages in PAGE_GROUPS.items():
+        item = f"{nav} > :nth-child({first})"
+        rules.append(f"{item} {{margin-top: {'1.4rem' if first == 1 else '2.1rem'}}}")
+        rules.append(f"{item}::before {{content: '{heading}'; position: absolute; top: -1.4rem; left: 2px; "
+                     "font-size: .8rem; font-weight: 600; opacity: .7}")
+        first += len(pages)
+    st.html("<style>" + "\n".join(rules) + "</style>")
+
+
 # ----------------------------------------------------------------------------------- leaderboard
 def page_leaderboard():
-    st.title("Leaderboard")
+    page_title("Leaderboard")
     ds, seqs = CFG["dataset"], sequences()
     data = (f"{len(seqs)} sequences, {sum(s.length for s in seqs.values())} frames" if seqs
             else "dataset not on this machine")
@@ -226,9 +303,8 @@ def page_leaderboard():
                f"{', '.join(ds.get('eval_classes') or ['pedestrian'])} class · online results (no interpolation)")
     m = metrics()
     if not m:
-        st.info(f"No `metrics.json` in `results/{RUN_DIR.name}` yet. Run "
-                f"`python scripts/run_benchmark.py {CLI}`; "
-                "pages that only need the caches work as soon as those exist.")
+        st.info(f"No `metrics.json` in `results/{RUN_DIR.name}` yet. {how_to_run()} "
+                "Pages that only need the caches work as soon as those exist.")
         others = [d for d, spec in DETECTORS.items()
                   if d != DET and any((p / "metrics.json").exists()
                                       for p in result_sets({**CFG, "detector": spec}, ROOT).values())]
@@ -248,7 +324,7 @@ def page_leaderboard():
         df["ReID ms/crop"] = df["ReID"].map(lambda r: (sp["reid"].get(r) or {}).get("ms_per_crop_bs32") or np.nan)
 
     best = df.loc[df["HOTA"].idxmax()]
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3, c4 = (c.container(border=True) for c in st.columns(4))
     c1.metric("Best HOTA", f"{best['HOTA']:.2f}", help=f"{best['Tracker']} + {best['ReID']}")
     c1.caption(f"{best['Tracker']} + `{best['ReID']}`")
     bi = df.loc[df["IDF1"].idxmax()]
@@ -258,48 +334,52 @@ def page_leaderboard():
     c3.metric("Fewest ID switches", int(bs["IDSW"]))
     c3.caption(f"{bs['Tracker']} + `{bs['ReID']}`")
     c4.metric("Runs evaluated", len(df))
-    c4.caption(f"{df['Tracker'].nunique()} trackers × {df['ReID'].nunique()} ReID settings")
+    c4.caption(f"{df['Tracker'].nunique()} trackers ×  \n{df['ReID'].nunique()} ReID settings")
 
     import altair as alt
 
-    metric = st.segmented_control("Metric", [k for k in ["HOTA", "AssA", "IDF1", "IDP", "IDR", "IDSW", "MOTA", "MOTP"]
-                                             if k in df], default="HOTA") or "HOTA"
-    colors = color_of(df["ReID"])
-    order = [k for k in colors if k in set(df["ReID"])]
-    chart = (alt.Chart(df).mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4, size=18)
-             .encode(x=alt.X("ReID:N", sort=order, title=None, axis=alt.Axis(labels=False, ticks=False)),
-                     y=alt.Y(f"{metric}:Q", title=metric, scale=alt.Scale(zero=metric != "HOTA")),
-                     color=alt.Color("ReID:N", scale=alt.Scale(domain=order, range=[colors[k] for k in order]),
-                                     legend=alt.Legend(orient="top", title=None)),
-                     column=alt.Column("Tracker:N", title=None, sort=list(TRACKER_NAMES.values()),
-                                       header=alt.Header(labelFontSize=13, labelOrient="bottom")),
-                     tooltip=["Tracker", "ReID", alt.Tooltip(f"{metric}:Q", format=".2f"),
-                              alt.Tooltip("IDF1:Q", format=".2f"), "IDSW"])
-             .properties(width=170, height=280)
-             .configure_view(stroke=None).configure_axis(gridColor="#8882", domain=False))
-    st.altair_chart(chart)
+    tabs = st.tabs(["All runs", "Per sequence"] + (["Speed"] if sp else []))
+    with tabs[0]:
+        metric = st.segmented_control("Metric", [k for k in ["HOTA", "AssA", "IDF1", "IDP", "IDR", "IDSW", "MOTA", "MOTP"]
+                                                 if k in df], default="HOTA") or "HOTA"
+        colors = color_of(df["ReID"])
+        order = [k for k in colors if k in set(df["ReID"])]
+        chart = (alt.Chart(df).mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4, size=18)
+                 .encode(x=alt.X("ReID:N", sort=order, title=None, axis=alt.Axis(labels=False, ticks=False)),
+                         y=alt.Y(f"{metric}:Q", title=metric, scale=alt.Scale(zero=metric != "HOTA")),
+                         color=alt.Color("ReID:N", scale=alt.Scale(domain=order, range=[colors[k] for k in order]),
+                                         legend=alt.Legend(orient="top", title=None)),
+                         column=alt.Column("Tracker:N", title=None, sort=list(TRACKER_NAMES.values()),
+                                           header=alt.Header(labelFontSize=13, labelOrient="bottom")),
+                         tooltip=["Tracker", "ReID", alt.Tooltip(f"{metric}:Q", format=".2f"),
+                                  alt.Tooltip("IDF1:Q", format=".2f"), "IDSW"])
+                 .properties(width=170, height=280)
+                 .configure_view(stroke=None).configure_axis(gridColor="#8882", domain=False))
+        st.altair_chart(chart)
 
-    st.subheader("All runs")
-    st.dataframe(df.sort_values(["Tracker", "HOTA"], ascending=[True, False]), hide_index=True,
-                 column_config={k: st.column_config.NumberColumn(format="%.2f") for k in
-                                ["HOTA", "AssA", "IDF1", "IDP", "IDR", "DetA", "MOTA", "MOTP", "ReID ms/crop"]})
+        st.subheader("All runs")
+        st.dataframe(df.sort_values(["Tracker", "HOTA"], ascending=[True, False]), hide_index=True,
+                     column_config={k: st.column_config.NumberColumn(format="%.2f") for k in
+                                    ["HOTA", "AssA", "IDF1", "IDP", "IDR", "DetA", "MOTA", "MOTP", "ReID ms/crop"]})
 
-    st.subheader("Per sequence")
-    seq_rows = []
-    for tag, per in m.items():
-        tr, reid = tag.split("__", 1)
-        for s, v in per.items():
-            if s != "COMBINED_SEQ":
-                seq_rows.append({"run": f"{TRACKER_NAMES.get(tr, tr)} + {reid}", "sequence": s, "HOTA": v["HOTA"],
-                                 "IDF1": v["IDF1"], "IDSW": v["IDSW"]})
-    sdf = pd.DataFrame(seq_rows)
-    pm = st.segmented_control("Per-sequence metric", ["HOTA", "IDF1", "IDSW"], default="HOTA", key="psm")
-    pm = pm or "HOTA"
-    piv = sdf.pivot(index="run", columns="sequence", values=pm)
-    st.dataframe(piv.style.format("{:.1f}" if pm != "IDSW" else "{:.0f}")
-                 .background_gradient(cmap="Blues" if pm != "IDSW" else "Oranges", axis=0))
+    with tabs[1]:
+        st.subheader("Per sequence")
+        seq_rows = []
+        for tag, per in m.items():
+            tr, reid = tag.split("__", 1)
+            for s, v in per.items():
+                if s != "COMBINED_SEQ":
+                    seq_rows.append({"run": f"{TRACKER_NAMES.get(tr, tr)} + {reid}", "sequence": s, "HOTA": v["HOTA"],
+                                     "IDF1": v["IDF1"], "IDSW": v["IDSW"]})
+        sdf = pd.DataFrame(seq_rows)
+        pm = st.segmented_control("Per-sequence metric", ["HOTA", "IDF1", "IDSW"], default="HOTA", key="psm")
+        pm = pm or "HOTA"
+        piv = sdf.pivot(index="run", columns="sequence", values=pm)
+        st.dataframe(piv.style.format("{:.1f}" if pm != "IDSW" else "{:.0f}")
+                     .background_gradient(cmap="Blues" if pm != "IDSW" else "Oranges", axis=0))
     if sp:
-        speed_section(sp)
+        with tabs[2]:
+            speed_section(sp)
 
 
 def speed_section(sp):
@@ -353,20 +433,22 @@ def run_tracks(tag, seq):
 
 
 def page_viewer():
-    st.title("Video viewer")
+    page_title("Video viewer")
     ready = {s: [t for t in run_tags() if tracks_path(t, s).exists()] for s in sequences()}
     ready = {s: tags for s, tags in ready.items() if tags}
     if not have_sequences(images=True):
         return
     if not ready:
-        st.info(f"No tracking results on disk yet. Run `python scripts/run_benchmark.py {CLI}`.")
+        st.info(f"No tracking results on disk yet. {how_to_run()}")
+        suggest_detectors(detectors_with_tracks())
         return
-    c = st.columns([1, 2, 2])
+    settings = st.container(border=True)
+    c = settings.columns([1, 2, 2])
     seq = c[0].selectbox("Sequence", list(ready))
     tags = ready[seq]
     a = c[1].selectbox("Run A", tags, format_func=tag_label, index=0)
     b = c[2].selectbox("Run B", tags, format_func=tag_label, index=min(1, len(tags) - 1))
-    o = st.columns(4)
+    o = settings.columns(3)
     show_gt = o[0].toggle("Show GT boxes", False)
     trail = o[1].slider("Trail (frames)", 0, 60, 20)
     mode = o[2].radio("Mode", ["Scrub frames", "Render MP4"], horizontal=True)
@@ -403,28 +485,30 @@ def page_viewer():
 
 # ----------------------------------------------------------------------------------- live replay
 def page_live():
-    st.title("Live replay")
+    page_title("Live replay")
     st.caption("A benchmark sequence is streamed as a simulated camera feed and tracked online, frame by "
                "frame, from the cached detections / embeddings / camera motion (identical to the benchmark run). "
                "For the full live chain including the detector, use **Test videos**.")
     if not have_sequences(images=True):
         return
-    c = st.columns(4)
+    settings = st.container(border=True)
+    c = settings.columns(4)
     seq = c[0].selectbox("Sequence", list(sequences()))
     tracker = c[1].selectbox("Tracker", TRACKERS, format_func=TRACKER_NAMES.get)
     reids = [r for r in reid_options(tracker not in NEEDS_REID) if cached_ready(seq, r)]
     if not reids:
         st.warning("No detection / embedding / camera-motion caches for this sequence yet. "
-                   f"Run `python scripts/run_benchmark.py {CLI}`.")
+                   + how_to_run())
+        suggest_detectors(detectors_with_caches([seq], reid_options(tracker not in NEEDS_REID)))
         return
     reid = c[2].selectbox("ReID", reids)
     speedup = c[3].select_slider("Playback", [0.25, 0.5, 1.0, 2.0, 4.0, "max"], value=1.0)
-    o = st.columns(4)
+    o = settings.columns(4)
     show_dets = o[0].toggle("Show detections", False)
     show_gt = o[1].toggle("Show GT", False)
     trail = o[2].slider("Trail", 0, 60, 30)
     start_f = o[3].number_input("Start frame", 1, sequences()[seq].length, 1)
-    go = st.button("▶ Start stream", type="primary")
+    go = st.button("Start stream", type="primary", icon=":material/play_arrow:")
     view = st.empty()
     stats = st.empty()
     if not go:
@@ -500,19 +584,20 @@ def evaluate_rows(results: dict, seq_names: list) -> dict:
 def page_bench():
     from reidbench.runners import run_sequence
 
-    st.title("Test bench")
+    page_title("Test bench")
     st.caption("Re-run any tracker × ReID combination with your own hyper-parameters on the cached "
                "detections/embeddings and score it against GT. Association-only, so a full sequence takes seconds.")
     if not have_sequences():
         return
     scored = [s for s in sequences() if has_gt(s)]
-    c = st.columns([1, 1, 2])
+    c = st.container(border=True).columns([1, 1, 2])
     tracker = c[0].selectbox("Tracker", TRACKERS, format_func=TRACKER_NAMES.get, key="bt")
     opts = reid_options(tracker not in NEEDS_REID)
     ready = [r for r in opts if any(cached_ready(s, r) for s in scored)]
     if not ready:
         st.warning("No ReID setting has caches and ground truth ready for this tracker yet. "
-                   f"Run `python scripts/run_benchmark.py {CLI}`.")
+                   + how_to_run())
+        suggest_detectors(detectors_with_caches(scored, opts))
         return
     reid = c[1].selectbox("ReID", ready, key="br",
                           help="only settings whose detections/embeddings are cached are listed")
@@ -534,7 +619,7 @@ def page_bench():
     if not seq_sel:
         st.warning("Pick at least one sequence with ready caches.")
         return
-    if not st.button("Run & evaluate", type="primary"):
+    if not st.button("Run & evaluate", type="primary", icon=":material/play_arrow:"):
         return
 
     def run(p):
@@ -640,7 +725,7 @@ def page_videos():
     from reidbench.online import LiveSource, OnlineTracker, VideoSequence
     from reidbench.viz import H264Writer
 
-    st.title("Test videos")
+    page_title("Test videos")
     try:
         device = resolve_device(CFG["device"])
     except (RuntimeError, ValueError) as e:
@@ -650,15 +735,16 @@ def page_videos():
                "Use a simulated test video (dataset sequences encoded as camera feeds, `scripts/make_videos.py --raw`) "
                f"or upload your own clip. Device: **{device}**.")
     vids = sorted((ROOT / "data" / "videos").glob("*.mp4"))
-    src = st.radio("Source", ["Simulated test video", "Upload"], horizontal=True)
+    settings = st.container(border=True)
+    src = settings.radio("Source", ["Simulated test video", "Upload"], horizontal=True)
     path = None
     if src == "Simulated test video":
         if not vids:
-            st.info("No simulated test videos yet - run `python scripts/make_videos.py --raw`.")
+            settings.info("No simulated test videos yet - run `python scripts/make_videos.py --raw`.")
         else:
-            path = st.selectbox("Video", vids, format_func=lambda p: p.name)
+            path = settings.selectbox("Video", vids, format_func=lambda p: p.name)
     else:
-        up = st.file_uploader("Video file", type=["mp4", "avi", "mov", "mkv", "webm"])
+        up = settings.file_uploader("Video file", type=["mp4", "avi", "mov", "mkv", "webm"])
         if up is not None:
             h = hashlib.sha1(up.getvalue()).hexdigest()[:12]
             path = ROOT / "cache" / "uploads" / f"{h}{Path(up.name).suffix.lower()}"
@@ -666,14 +752,14 @@ def page_videos():
             if not path.exists():
                 path.write_bytes(up.getvalue())
     det = CFG["detector"]
-    c = st.columns(4)
+    c = settings.columns(4)
     tracker = c[0].selectbox("Tracker", TRACKERS, format_func=TRACKER_NAMES.get, key="vt")
     reid = c[1].selectbox("ReID", reid_options(tracker not in NEEDS_REID), key="vr")
     # an ONNX file may have a fixed size, which would silently replace any other choice
     sizes = {det["imgsz"]} if str(det.get("weights")).lower().endswith(".onnx") else {320, 640, 960, 1280, det["imgsz"]}
     imgsz = c[2].selectbox("Detector size", sorted(sizes), index=sorted(sizes).index(det["imgsz"]), key=f"imgsz_{DET}")
     max_frames = c[3].number_input("Max frames", 10, 3000, 150, 10)
-    st.caption(f"Detector `{DET}` (change it in the sidebar)")
+    settings.caption(f"Detector `{DET}` (change it in the sidebar)")
     if reid is None:
         st.warning(f"{TRACKER_NAMES[tracker]} needs a ReID model and none is registered.")
         return
@@ -683,7 +769,7 @@ def page_videos():
     missing = missing_weights(f"Detector `{DET}`", det)
     if reid != NO_REID:
         missing = missing_weights(f"ReID `{reid}`", CFG["reid_models"][reid]) or missing
-    if not st.button("Run tracking", type="primary") or path is None or missing:
+    if not st.button("Run tracking", type="primary", icon=":material/play_arrow:") or path is None or missing:
         return
     seq = VideoSequence.from_file(path, max_frames=int(max_frames))
     try:
@@ -841,7 +927,7 @@ def detector_part():
     imgsz = c[0].number_input("Image size", 160, 1920, 640, 32, key="detector_imgsz")
     ids = c[1].text_input(f"{OBJECT.capitalize()} class number (optional)", key="detector_classes",
                           help=f"only needed when the model has no class called {OBJECT}, e.g. 0 or 0, 1")
-    if st.button("Add detector", key="detector_add"):
+    if st.button("Add detector", key="detector_add", type="primary", icon=":material/add:"):
         def run(path):
             classes = [int(x) for x in ids.replace(",", " ").split()] or None
             return register.register_detector(name, path, imgsz=int(imgsz), classes=classes, obj=OBJECT,
@@ -867,7 +953,7 @@ def reid_part():
     c = st.columns(2)
     h = c[0].number_input("Input height", 16, 1024, None, key="reid_h", placeholder="default")
     w = c[1].number_input("Input width", 16, 1024, None, key="reid_w", placeholder="default")
-    if st.button("Add ReID model", key="reid_add"):
+    if st.button("Add ReID model", key="reid_add", type="primary", icon=":material/add:"):
         def run(path):
             if (h is None) != (w is None):
                 raise ValueError("give both input height and width, or neither")
@@ -881,12 +967,20 @@ def reid_part():
 
 
 def page_models():
-    st.title("Models")
+    page_title("Models")
     st.caption("Detectors and ReID checkpoints for the dataset chosen in the sidebar. People, cars and boats are found by the "
                "detector's class names. Preprocessing cannot be read from a ReID file: it must "
                "match training, or the features will be poor without any error.")
-    detector_part()
-    reid_part()
+    tabs = st.tabs(["Detector", "ReID", "Benchmark"])
+    with tabs[0]:
+        detector_part()
+    with tabs[1]:
+        reid_part()
+    with tabs[2]:
+        benchmark_part()
+
+
+def benchmark_part():
     st.subheader("Benchmark")
     chosen = st.multiselect("ReID models", reid_options(), key="bench_reids", placeholder="all")
     only = f" --reid {' '.join(chosen)}" if chosen else ""
@@ -899,32 +993,49 @@ def page_models():
 PAGES = {"Leaderboard": page_leaderboard, "Video viewer": page_viewer, "Live replay": page_live,
          "Test bench": page_bench, "Test videos": page_videos, "Models": page_models}
 
-with st.sidebar:
-    st.header("ReID Benchmark Lab")
-    page = st.radio("Page", list(PAGES), label_visibility="collapsed")
-    st.divider()
-    if len(CFG["datasets"]) > 1:
-        st.selectbox("Dataset", list(CFG["datasets"]), key="dataset",
-                     format_func=lambda d: f"{d} ({CFG['datasets'][d].get('object', 'person')})")
-    st.selectbox("Detector", list(DETECTORS), key="detector")
-    if len(RESULT_SETS) > 1:
-        st.selectbox("Results", list(RESULT_SETS), key=RESULTS_KEY, format_func=lambda x: x or "main",
-                     help="results saved with --label are listed under that name; speeds may come from other computers")
-    st.caption(f"Dataset `{CFG['dataset']['name']}` · detector `{DET}`")
-    if any(dets_outdated(s) for s in sequences()):
+
+def sidebar():
+    """Page, data and status. Returns the chosen page."""
+    st.header(":material/center_focus_strong: ReID Benchmark Lab")
+    page = st.radio("Page", list(PAGES), key="page", label_visibility="collapsed",
+                    format_func=lambda p: f"{PAGE_ICONS[p]} {p}")
+    with st.container(border=True):
+        st.markdown("**Benchmark data**", help="used by every page")
+        if len(CFG["datasets"]) > 1:
+            st.selectbox("Dataset", list(CFG["datasets"]), key="dataset",
+                         format_func=lambda d: f"{d} ({CFG['datasets'][d].get('object', 'person')})")
+        st.selectbox("Detector", list(DETECTORS), key="detector")
+        if len(RESULT_SETS) > 1:
+            st.selectbox("Results", list(RESULT_SETS), key=RESULTS_KEY, format_func=lambda x: x or "main",
+                         help="results saved with --label are listed under that name; speeds may come from other "
+                              "computers")
+    sidebar_status()
+    return page
+
+
+def sidebar_status():
+    seqs, hidden = sequences(), outdated_runs()
+    if any(dets_outdated(s) for s in seqs):
         st.warning("The detections of this detector are outdated (its file or settings changed), and so may be "
                    "its results. Run `run_detection.py` and `run_benchmark.py` in `scripts/` with "
                    f"`{CLI}` again.")
-    if sequences():
-        n_ready = {r: sum(cached_ready(s, r) for s in sequences()) for r in REID_KEYS}
-        st.caption("Embedding caches: " + ", ".join(f"`{k}` {v}/{len(sequences())}" for k, v in n_ready.items()))
-    else:
-        st.caption("Dataset not found on this machine.")
-    st.caption(f"Evaluated runs: {len(metrics())}")
-    if outdated_runs():
+    if hidden:
         label = f" --label {RESULTS}" if RESULTS else ""
-        st.warning(f"Hidden outdated runs: {', '.join(f'`{t}`' for t in outdated_runs())}. A model, its settings or "
+        st.warning(f"Hidden outdated runs: {', '.join(f'`{t}`' for t in hidden)}. A model, its settings or "
                    f"the detections changed since. Run "
                    f"`python scripts/run_benchmark.py {CLI}{label}` again.")
+    st.caption(f"Dataset `{DATASET}` · detector `{DET}`  \nEvaluated runs: {len(metrics())}")
+    if not seqs:
+        st.caption("Dataset not found on this machine.")
+        return
+    n_ready = {r: sum(cached_ready(s, r) for s in seqs) for r in REID_KEYS}
+    complete = sum(n == len(seqs) for n in n_ready.values())
+    with st.expander(f"Embedding caches: {complete} of {len(n_ready)} ready"):
+        st.caption("Sequences with saved ReID features, per model")
+        st.caption("  \n".join(f"`{r}` {n}/{len(seqs)}" for r, n in n_ready.items()))
 
+
+page_style()
+with st.sidebar:
+    page = sidebar()
 PAGES[page]()

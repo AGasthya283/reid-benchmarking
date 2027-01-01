@@ -19,6 +19,14 @@ def read_json(path: Path) -> dict:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def read_record(path: Path) -> dict:
+    """What something was made from. A damaged record (power cut, full disk) matches nothing, so the work is redone."""
+    try:
+        return read_json(path)
+    except ValueError:
+        return {"fingerprint": "unreadable"}
+
+
 def _crc(*arrays) -> str:
     c = 0
     for a in arrays:
@@ -82,7 +90,7 @@ class Cache:
         p = self.dets(seq)
         if not p.exists():
             return False
-        made, now = read_json(p.with_suffix(".json")).get("fingerprint"), self.det_fingerprint()
+        made, now = read_record(p.with_suffix(".json")).get("fingerprint"), self.det_fingerprint()
         return made is None or now is None or made == now
 
     def gmc(self, seq: str) -> Path:
@@ -113,14 +121,14 @@ class Cache:
     def emb_current(self, model: str, seq: str) -> bool:
         p = self.emb(model, seq)
         want = {k: v for k, v in self.emb_inputs(model, seq).items() if v is not None}
-        return p.exists() and want.items() <= read_json(p.with_suffix(".json")).items()
+        return p.exists() and want.items() <= read_record(p.with_suffix(".json")).items()
 
     def run_inputs(self, tracker: str, model: str, seqs) -> dict:
         """Everything that decides the scores of a run. Runs are comparable when the shared parts are equal."""
         made_with = None
         if model != NO_REID:
             now = self.fingerprint(model)
-            made_with = {s: now or read_json(self.emb(model, s).with_suffix(".json")).get("fingerprint") for s in seqs}
+            made_with = {s: now or read_record(self.emb(model, s).with_suffix(".json")).get("fingerprint") for s in seqs}
         return {"rules": self.cfg["dataset"].get("benchmark", "MOT17"), "params": self.cfg["trackers"][tracker],
                 "filter": self.cfg["output_filter"], "boxes": {s: self._keys(s)[0] for s in seqs},
                 "embeddings": made_with}
@@ -131,7 +139,7 @@ class Cache:
         if tracker not in self.cfg["trackers"] or (model != NO_REID and model not in self.cfg["reid_models"]):
             return False
         # Through JSON, as the saved copy has been.
-        return read_json(tag_dir / "inputs.json") == json.loads(json.dumps(self.run_inputs(tracker, model, seqs)))
+        return read_record(tag_dir / "inputs.json") == json.loads(json.dumps(self.run_inputs(tracker, model, seqs)))
 
     def run_outdated(self, tag_dir: Path, seqs) -> bool:
         """Was the run made from something else than the current inputs? False when that cannot be told: the
@@ -140,6 +148,6 @@ class Cache:
             return False
         model = tag_dir.name.split("__", 1)[1]
         if model in self.cfg["reid_models"] and self.fingerprint(model) is None and not all(
-                read_json(self.emb(model, s).with_suffix(".json")).get("fingerprint") for s in seqs):
+                read_record(self.emb(model, s).with_suffix(".json")).get("fingerprint") for s in seqs):
             return False  # neither the weights nor a record of them
         return not all(self.dets_current(s) for s in seqs) or not self.run_current(tag_dir, seqs)

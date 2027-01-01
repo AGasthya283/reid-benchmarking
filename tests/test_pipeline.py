@@ -254,6 +254,18 @@ class Pipeline(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "embed stage"):
             self.run_pipeline("--reid", "colour", "--stages", "track", "--force")
 
+    def test_damaged_records_are_redone(self):
+        self.add("colour")
+        self.run_pipeline("--reid", "colour", "--trackers", "deepocsort")
+        before = self.metrics()
+        tag = self.run_dir / "trackers" / "deepocsort__colour"
+        for name in ("inputs.json", "timing.json", "data/S1.txt"):  # as left behind by a power cut
+            (tag / name).write_text("")
+        next((self.root / "cache" / "D" / "emb").rglob("S1.json")).write_text("")
+        out = self.run_pipeline("--reid", "colour", "--trackers", "deepocsort")
+        self.assertEqual((out.count("[embed]"), out.count("[track]")), (1, 1))
+        self.assertEqual(self.metrics(), before)
+
     def test_same_sequence_names_in_another_dataset_are_kept_apart(self):
         self.run_pipeline("--reid", "none")
         self.edit_config(lambda c: c["dataset"].update(name="E"))
