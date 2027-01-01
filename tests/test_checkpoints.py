@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import pickle
 import tempfile
 import unittest
 import warnings
@@ -169,6 +170,107 @@ class Backends(Temp):
         cached = sorted(p.name for p in (self.tmp / "weights" / "onnx").iterdir())
         expected = [f"t_64x32_{backends.fingerprint({**s, **common, 'runtime': 'onnx'})}.onnx" for s in specs]
         self.assertEqual(cached, sorted(expected))
+
+    def test_restricted_loading(self):
+        """Weights with a numpy number next to them load; a file that would run code does not."""
+        class Evil:
+            def __reduce__(self):
+                return os.mkdir, (str(Path(tmp) / "ran"),)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.pth"
+            torch.save({"state_dict": {"w": torch.ones(2)}, "rank1": np.float32(0.5)}, path)
+            self.assertEqual(backends._load_checkpoint(path)["rank1"], 0.5)
+            torch.save({"state_dict": Evil()}, path)
+            with self.assertRaises(pickle.UnpicklingError):
+                backends._load_checkpoint(path)
+            self.assertFalse((Path(tmp) / "ran").exists())
+
+    def test_restricted_loading_refuses_numpy_objects(self):
+        """Such a file could make numpy read any memory address (without the check, this crashes Python)."""
+        class Dtype:
+            def __init__(self, code, *state):
+                self.args = np.dtype, (code, False, True), *state
+
+            def __reduce__(self):
+                return self.args
+
+        class Scalar:
+            def __init__(self, *args):
+                self.args = args
+
+            def __reduce__(self):
+                return np._core.multiarray.scalar, self.args
+
+        path = self.tmp / "c.pth"
+        data = b"@AAAAAAA"
+        cases = {"object": (Dtype("O", (3, "|", None, None, None, -1, -1, 0)), data),
+                 "record": (Dtype("V8", (3, "|", None, ("a",), {"a": (np.dtype("O"), 0)}, 8, 1, 0)), data),
+                 "object without data": (Dtype("O"),),
+                 "number without data": (np.dtype("f8"),),
+                 "too little data": (np.dtype("f8"), data[:4])}
+        for name, args in cases.items():
+            with self.subTest(name):
+                torch.save({"a": Scalar(*args)}, path)
+                with self.assertRaises(pickle.UnpicklingError):
+                    backends._load_checkpoint(path)
+        for value in (np.float64(0.25), np.int64(-3), np.bool_(True)):
+            torch.save({"a": value}, path)
+            loaded = backends._load_checkpoint(path)["a"]
+            self.assertEqual((loaded, loaded.dtype), (value, value.dtype))
+        torch.save({"a": Scalar(np.dtype(">f4"), np.array([1.5], ">f4").tobytes())}, path)  # other byte order
+        self.assertEqual(backends._load_checkpoint(path)["a"], 1.5)
+
+    @unittest.skipUnless((backends.THIRD_PARTY / "deep-person-reid").is_dir(), "needs third_party/deep-person-reid")
+    def test_torchreid(self):
+        spec = {"backend": "torchreid", "arch": "osnet_x0_25", "weights": str(self.tmp / "a.pth")}
+        torch.save({}, spec["weights"])
+        with self.assertRaises(AssertionError):  # missing weights are never left at random values
+            backends.build_embedder(spec, device="cpu")
+        from torchreid.models import build_model
+
+        torch.manual_seed(0)
+        model = build_model("osnet_x0_25", num_classes=7, pretrained=False).eval()
+        torch.save({"state_dict": {f"module.{k}": v for k, v in model.state_dict().items()}}, spec["weights"])
+        emb = backends.build_embedder(spec, device="cpu")
+        f = emb(IMG, BOXES)
+        self.assertEqual((f.shape, emb.h, emb.w), ((len(BOXES), 512), 256, 128))
+        with torch.inference_mode():
+            want = model(torch.from_numpy(emb.preprocess(IMG, BOXES))).numpy()
+        np.testing.assert_allclose(f, want / np.linalg.norm(want, axis=1, keepdims=True), atol=1e-5)
+
+    @unittest.skipUnless((backends.THIRD_PARTY / "fast-reid").is_dir(), "needs third_party/fast-reid")
+    def test_fastreid_with_old_and_new_key_names(self):
+        base = backends.THIRD_PARTY / "fast-reid" / "configs" / "Base-bagtricks.yml"
+        config = self.tmp / "small.yml"
+        config.write_text(yaml.safe_dump({"_BASE_": str(base), "INPUT": {"SIZE_TEST": [64, 32]}, "MODEL": {
+            "BACKBONE": {"DEPTH": "18x", "FEAT_DIM": 512}, "HEADS": {"NECK_FEAT": "after"}}}))
+        spec = {"backend": "fastreid", "config": str(config), "weights": str(self.tmp / "a.pth")}
+        torch.save({"model": {}}, spec["weights"])
+        with self.assertRaises(AssertionError):
+            backends.build_embedder(spec, device="cpu")
+        from fastreid.config import get_cfg
+        from fastreid.modeling.meta_arch import build_model
+
+        cfg = get_cfg()
+        cfg.merge_from_file(str(config))
+        cfg.MODEL.BACKBONE.PRETRAIN, cfg.MODEL.DEVICE = False, "cpu"
+        torch.manual_seed(0)
+        model = build_model(cfg).eval()
+        torch.nn.init.normal_(model.heads.bottleneck[0].weight, 1.0, 0.5)  # to notice a neck that was not loaded
+        state = model.state_dict()
+        rgb = np.stack([backends.cv2.resize(IMG[int(y1):int(y2), int(x1):int(x2)], (32, 64))[..., ::-1]
+                        for x1, y1, x2, y2 in BOXES[:3]]).transpose(0, 3, 1, 2).astype(np.float32)
+        with torch.inference_mode():  # the model gets RGB from 0 to 255 and normalises it itself
+            want = model(torch.from_numpy(rgb)).numpy()
+        want /= np.linalg.norm(want, axis=1, keepdims=True)
+        for neck in ("heads.bottleneck.0.", "heads.bnneck."):
+            with self.subTest(neck=neck):
+                torch.save({"model": {k.replace("heads.bottleneck.0.", neck): v for k, v in state.items()}},
+                           spec["weights"])
+                emb = backends.build_embedder(spec, device="cpu")
+                self.assertEqual((emb.h, emb.w), (64, 32))
+                np.testing.assert_allclose(emb(IMG, BOXES[:3]), want, atol=1e-5)
 
     def test_cuda_request_without_provider(self):
         import onnxruntime as ort

@@ -3,6 +3,7 @@
 # Everything comes from GitHub, except the default ReID model (Hugging Face) and the vehicle one (OpenVINO).
 # KITTI, TrafficMOT and SeaDronesSee are not fetched: see scripts/prepare_dataset.py.
 set -euo pipefail
+case "${1:-}" in ""|--extra-reid) ;; *) echo "usage: bash scripts/setup.sh [--extra-reid]"; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 clone() {  # url dir commit
@@ -17,8 +18,13 @@ clone https://github.com/KaiyangZhou/deep-person-reid deep-person-reid f8cd150fd
 clone https://github.com/JDAI-CV/fast-reid           fast-reid        c9bc3ceb2f7a6438b62fb515ea3df6d1e999e95d
 
 fetch() {  # url out sha256
-  if [ ! -f "$2" ]; then curl -fsSL --retry 3 -o "$2" "$1"; fi
-  echo "$3  $2" | sha256sum -c --quiet - || { echo "checksum mismatch: $2"; exit 1; }
+  local file="$2"
+  if [ ! -f "$2" ]; then  # renamed only after the check, so that a failed download is fetched again next time
+    file="$2.part"
+    curl -fsSL --retry 3 -o "$file" "$1"
+  fi
+  echo "$3  $file" | sha256sum -c --quiet - || { echo "checksum mismatch: $file"; exit 1; }
+  if [ "$file" != "$2" ]; then mv "$file" "$2"; fi
 }
 # detectors (yolov8n: default; yolo26l: main published grid; yolo26n) + YOLO26n-cls (for the yolo26n-reid.onnx stand-in)
 fetch https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n.pt      weights/yolov8n.pt      f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36
@@ -37,6 +43,35 @@ fetch https://github.com/JDAI-CV/fast-reid/releases/download/v0.1.1/msmt_sbs_R50
 # (same sha256 found in two independent GitHub repositories; 1041-way MSMT17 classifier).
 fetch https://media.githubusercontent.com/media/JongHoonJang/SSS/HEAD/backend/yolo7deep/strong_sort/deep/checkpoint/osnet_x1_0_msmt17.pth \
       weights/osnet_x1_0_msmt17.pth b7d73dc67c016fd044e4027ff856019496392a7aca8fa0ed56d862a1632c1cf2
+
+# more person ReID models, about 710 MB, only with: bash scripts/setup.sh --extra-reid
+if [ "${1:-}" = "--extra-reid" ]; then
+  # OSNet-AIN x1.0, MSMT17 + Market-1501 + CUHK03 (torchreid model zoo)
+  fetch 'https://drive.usercontent.google.com/download?id=1YjJ1ZprCmaKG6MH2P9nScB9FL_Utf9t1&export=download&confirm=t' \
+        weights/osnet_ain_ms_m_c.pth 65230b1b447240c8b9ee57bad249f63cad12e60c92f8511c427b4740fbf2f7f5
+  # OSNet x0.25, all MSMT17 images (torchreid author's weights repository)
+  fetch 'https://huggingface.co/kaiyangzhou/osnet/resolve/a5c5cc037c24235cda3b21085b93ad77c9616224/osnet_x0_25_msmt17_combineall_256x128_amsgrad_ep150_stp60_lr0.0015_b64_fb10_softmax_labelsmooth_flip_jitter.pth' \
+        weights/osnet_x0_25_msmt17.pth cf55163d78fc44c62c82f85ab62d39f10438679b5abe8c698ae08cfa84aa6e18
+  # fast-reid BoT(S50), MSMT17
+  fetch 'https://github.com/JDAI-CV/fast-reid/releases/download/v0.1.1/msmt_bot_S50.pth' \
+        weights/msmt_bot_S50.pth a3e52441729f368667fac9402cf6aa72cdd466595cd1e2a89aebcfb4c993abe8
+  # fast-reid SBS(S50), DanceTrack (the Deep OC-SORT model, copy in the DiffMOT release)
+  fetch 'https://github.com/Kroery/DiffMOT/releases/download/v1.0/dance_sbs_S50.pth' \
+        weights/dance_sbs_S50.pth 004beb12f0dd9dcf355bc57f5b8cc66b6904fc6d5599fb41ee9403c4c659ab29
+  register() {  # name weights description options; checks the model and writes configs/checkpoints/<name>.yaml
+    [ -f "configs/checkpoints/$1.yaml" ] && return
+    python scripts/add_checkpoint.py --config configs/benchmark.yaml --runtime onnx --name "$1" --weights "weights/$2" --description "$3" "${@:4}"
+  }
+  register osnet_ain_x1_0_multi osnet_ain_ms_m_c.pth "torchreid OSNet-AIN x1.0, MSMT17 + Market-1501 + CUHK03" \
+           --backend torchreid --arch osnet_ain_x1_0 --input-size 256 128
+  register osnet_x0_25_msmt17 osnet_x0_25_msmt17.pth "torchreid OSNet x0.25, MSMT17" \
+           --backend torchreid --arch osnet_x0_25 --input-size 256 128
+  register fastreid_bot_s50_msmt17 msmt_bot_S50.pth "fast-reid BoT(S50), MSMT17" \
+           --backend fastreid --fastreid-config configs/MSMT17/bagtricks_S50.yml --input-size 256 128
+  # trained on DanceTrack; fast-reid has no config of that name, and this one has the same architecture
+  register fastreid_sbs_s50_dance dance_sbs_S50.pth "fast-reid SBS(S50), DanceTrack" \
+           --backend fastreid --fastreid-config configs/MSMT17/sbs_S50.yml --input-size 384 128
+fi
 
 # MOT17-50: MOT17 train, 7 sequences, first 50% of frames of each (BoxMOT release asset)
 if [ ! -d data/MOT17-50 ]; then

@@ -45,7 +45,7 @@ class References(unittest.TestCase):
     def test_datasets_and_checkpoints_state_their_terms(self):
         datasets = {"milan2016mot16", "wei2018msmt17", "lin2014coco", "russakovsky2015imagenet",
                     "lealtaixe2015mot15", "dendorfer2020mot20", "geiger2012kitti", "varga2022seadronessee",
-                    "liu2024trafficmot",
+                    "liu2024trafficmot", "zheng2015market", "li2014deepreid", "sun2022dancetrack",
                     "liu2018provid", "lou2019veriwild", "yang2015compcars", "tafazzoli2017vmmrdb"}
         for key, (_, fields) in entries().items():
             if key in datasets or key.startswith("ckpt_"):
@@ -58,6 +58,21 @@ class References(unittest.TestCase):
         for name in files:
             with self.subTest(file=name):
                 self.assertIn(name, BIB.replace("\\_", "_"))
+
+    def test_links_and_checksums_in_the_credits_match_the_setup_script(self):
+        listed = [f for _, f in entries().values() if "SHA-256" in f.get("note", "")]
+        self.assertTrue(listed)
+        for fields in listed:
+            name, digest = re.match(r"File (\S+), SHA-256 ([0-9a-f]{64})\.", fields["note"]).groups()
+            with self.subTest(file=name):
+                self.assertRegex(SETUP, rf"{re.escape(fields['url'])}'? \\\n\s+weights/"
+                                        + re.escape(name.replace("\\_", "_")) + rf" {digest}\n")
+
+    def test_extra_models_are_registered_after_the_download(self):
+        extra = SETUP.split('= "--extra-reid" ]', 1)[1].split("\nfi\n", 1)[0]
+        fetched = re.findall(r"weights/([\w.-]+) [0-9a-f]{64}\b", extra)
+        self.assertEqual(len(fetched), 4)
+        self.assertEqual(sorted(re.findall(r"^  register \w+ (\S+)", extra, re.M)), sorted(fetched))
 
 
 if __name__ == "__main__":

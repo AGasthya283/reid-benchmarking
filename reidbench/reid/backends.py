@@ -22,6 +22,7 @@ import hashlib
 import importlib
 import json
 import os
+import pickle
 import sys
 import time
 import warnings
@@ -281,6 +282,28 @@ class CustomEmbedder(_TorchEmbedder):
         super().__init__(**kw)
 
 
+_NUMBERS = [type(np.dtype(c)) for c in "?bhilqBHILQefd"]
+
+
+def _number(dtype, data=None):
+    """Stands in for numpy's own function, which trusts the file: a crafted one could crash Python."""
+    kind = type(dtype)
+    if kind not in _NUMBERS or not isinstance(data, bytes) or len(data) != kind().itemsize:
+        raise pickle.UnpicklingError("not a plain number")
+    return np.frombuffer(data, kind().newbyteorder(dtype.byteorder))[0]
+
+
+def _load_checkpoint(path) -> dict:
+    """Restricted loading: tensors and plain values only. Also allows the numpy numbers (such as the best accuracy)
+    that torchreid stores next to the weights."""
+    import torch
+
+    # numpy 2 renamed the module; files use either name
+    names = [(_number, f"numpy.{core}.multiarray.scalar") for core in ("core", "_core")]
+    with torch.serialization.safe_globals([*names, np.dtype, *_NUMBERS]):
+        return torch.load(path, map_location="cpu", weights_only=True)
+
+
 class TorchreidEmbedder(_TorchEmbedder):
     """KaiyangZhou/deep-person-reid. Only ``torchreid.models`` is imported (training/data
     utilities are not needed for feature extraction)."""
@@ -299,7 +322,7 @@ class TorchreidEmbedder(_TorchEmbedder):
         sys.modules.setdefault("torchreid", pkg)
         models = importlib.import_module("torchreid.models")
         model = models.build_model(name=arch, num_classes=num_classes, pretrained=False)
-        sd = torch.load(_resolve(weights), map_location="cpu", weights_only=True)
+        sd = _load_checkpoint(_resolve(weights))
         sd = sd.get("state_dict", sd)
         sd = {k.removeprefix("module."): v for k, v in sd.items()}
         sd = {k: v for k, v in sd.items() if not k.startswith("classifier.")}
@@ -332,7 +355,7 @@ class FastReIDEmbedder(_TorchEmbedder):
         # ``heads.bottleneck.0``. fast-reid's
         # Checkpointer silently skips such keys (leaving a freshly initialised BNNeck), so remap them
         # and load strictly.
-        sd = torch.load(cfg.MODEL.WEIGHTS, map_location="cpu", weights_only=True)
+        sd = _load_checkpoint(cfg.MODEL.WEIGHTS)
         sd = sd.get("model", sd)
         remap = {"heads.bnneck.": "heads.bottleneck.0."}
         fixed = {}
