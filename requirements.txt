@@ -14,6 +14,7 @@ yacs                  # fast-reid config system
 gdown                 # imported (not used) by torchreid model files
 termcolor             # fast-reid logging
 tabulate              # fast-reid
+timm>=1.0.20          # DINOv3 ship ReID model (setup.sh --ship-reid); also installs safetensors
 streamlit>=1.40       # testing platform (app/streamlit_app.py)
 imageio-ffmpeg        # bundled ffmpeg for browser-playable H.264 test / result videos
 pandas

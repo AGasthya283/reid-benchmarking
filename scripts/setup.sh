@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Fetch third-party ReID code (pinned), weights and the MOT17-50 dataset, and verify checksums.
-# Everything comes from GitHub, except the default ReID model (Hugging Face) and the vehicle one (OpenVINO).
+# Most files come from GitHub; the default ReID model is on Hugging Face, the vehicle one at OpenVINO, and some of the
+# optional models are on Hugging Face or Google Drive.
 # KITTI, TrafficMOT and SeaDronesSee are not fetched: see scripts/prepare_dataset.py.
 set -euo pipefail
-extra="" vehicle=""
+extra="" vehicle="" ship=""
 for option in "$@"; do
   case "$option" in
     --extra-reid) extra=1 ;;
     --vehicle-reid) vehicle=1 ;;
-    *) echo "usage: bash scripts/setup.sh [--extra-reid] [--vehicle-reid]"; exit 2 ;;
+    --ship-reid) ship=1 ;;
+    *) echo "usage: bash scripts/setup.sh [--extra-reid] [--vehicle-reid] [--ship-reid]"; exit 2 ;;
   esac
 done
 cd "$(dirname "$0")/.."
@@ -95,6 +97,15 @@ if [ -n "$vehicle" ]; then
            --backend fastreid --fastreid-config configs/VehicleID/bagtricks_R50-ibn.yml --input-size 256 256
   register fastreid_bot_r50ibn_veriwild veriwild_bot_R50-ibn.pth "fast-reid BoT(R50-ibn), VERI-Wild" --objects car boat \
            --backend fastreid --fastreid-config configs/VERIWild/bagtricks_R50-ibn.yml --input-size 256 256
+fi
+
+# ReID model trained on ships, 346 MB, only with: bash scripts/setup.sh --ship-reid
+if [ -n "$ship" ]; then
+  # DINOv3 ViT-B/16, VesselReID, at a fixed revision. DINOv3 License: read it before use
+  fetch 'https://huggingface.co/sangioai/vessel-reid-vit-base-dinov3/resolve/a6293d632f94e3fc62a6b558e9ead71eb0e4e176/model.safetensors' \
+        weights/vessel_reid_vit_base_dinov3.safetensors e3b8a2f14eee687d043f7c522fbdc217c78888b6a3a15d0c8a68bb40695be262
+  register vit_base_dinov3_vesselreid vessel_reid_vit_base_dinov3.safetensors "DINOv3 ViT-B/16, VesselReID" --objects boat \
+           --factory reidbench.reid.ships:vit_base_dinov3 --input-size 224 224
 fi
 
 # MOT17-50: MOT17 train, 7 sequences, first 50% of frames of each (BoxMOT release asset)
