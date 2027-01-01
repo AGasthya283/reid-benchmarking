@@ -1,0 +1,128 @@
+{
+ "cpu": "Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz",
+ "threads": 4,
+ "sequence": "KITTI-0000",
+ "frames": 30,
+ "device": "cuda",
+ "gpu_name": "NVIDIA GeForce GTX 1050 Ti",
+ "detector_gpu": {
+  "name": "NVIDIA GeForce GTX 1050 Ti",
+  "samples": 14,
+  "util_mean": 92.85714285714286,
+  "util_max": 96.0,
+  "vram_peak_mb": 399.0,
+  "vram_start_mb": 397.0,
+  "vram_total_mb": 4096.0,
+  "power_mean_w": null,
+  "temp_max_c": 64.0
+ },
+ "detector_fingerprint": "9fe3c544f2b19beb-333b44d3",
+ "reid": {
+  "osnet_ain_x1_0_vehicle": {
+   "ms_per_crop_bs1": 47.904378812290815,
+   "ms_per_crop_bs8": 5.926466203163727,
+   "ms_per_crop_bs32": 5.931484874963644,
+   "ms_per_frame_real": 61.456832333351485,
+   "crops_per_frame": 5.4,
+   "fingerprint": "4682df46760c9216",
+   "batch_size": null,
+   "device": "cuda",
+   "gpu": {
+    "name": "NVIDIA GeForce GTX 1050 Ti",
+    "samples": 30,
+    "util_mean": 89.86666666666666,
+    "util_max": 100.0,
+    "vram_peak_mb": 455.0,
+    "vram_start_mb": 327.0,
+    "vram_total_mb": 4096.0,
+    "power_mean_w": null,
+    "temp_max_c": 64.0
+   }
+  },
+  "fastreid_bot_r50ibn_vehicleid": {
+   "ms_per_crop_bs1": 96.73694012508349,
+   "ms_per_crop_bs8": 12.014691718832182,
+   "ms_per_crop_bs32": 12.003870895872145,
+   "ms_per_frame_real": 121.22005456670497,
+   "crops_per_frame": 5.4,
+   "fingerprint": "fcda9765998ba045",
+   "batch_size": null,
+   "device": "cuda",
+   "gpu": {
+    "name": "NVIDIA GeForce GTX 1050 Ti",
+    "samples": 60,
+    "util_mean": 94.8,
+    "util_max": 100.0,
+    "vram_peak_mb": 713.0,
+    "vram_start_mb": 457.0,
+    "vram_total_mb": 4096.0,
+    "power_mean_w": null,
+    "temp_max_c": 72.0
+   }
+  },
+  "fastreid_bot_r50ibn_veriwild": {
+   "ms_per_crop_bs1": 97.21783385930394,
+   "ms_per_crop_bs8": 12.090169140719809,
+   "ms_per_crop_bs32": 12.0990692084888,
+   "ms_per_frame_real": 122.489146500205,
+   "crops_per_frame": 5.4,
+   "fingerprint": "cef04fa8ed26e924",
+   "batch_size": null,
+   "device": "cuda",
+   "gpu": {
+    "name": "NVIDIA GeForce GTX 1050 Ti",
+    "samples": 61,
+    "util_mean": 95.19672131147541,
+    "util_max": 100.0,
+    "vram_peak_mb": 713.0,
+    "vram_start_mb": 457.0,
+    "vram_total_mb": 4096.0,
+    "power_mean_w": null,
+    "temp_max_c": 74.0
+   }
+  },
+  "fastreid_sbs_r50ibn_veri": {
+   "ms_per_crop_bs1": 108.05236757778403,
+   "ms_per_crop_bs8": 13.434431578389194,
+   "ms_per_crop_bs32": 13.445514655965477,
+   "ms_per_frame_real": 135.18859920053123,
+   "crops_per_frame": 5.4,
+   "fingerprint": "aa5371c0cce9d90f",
+   "batch_size": null,
+   "device": "cuda",
+   "gpu": {
+    "name": "NVIDIA GeForce GTX 1050 Ti",
+    "samples": 67,
+    "util_mean": 95.95522388059702,
+    "util_max": 100.0,
+    "vram_peak_mb": 711.0,
+    "vram_start_mb": 455.0,
+    "vram_total_mb": 4096.0,
+    "power_mean_w": null,
+    "temp_max_c": 77.0
+   }
+  },
+  "osnet_ain_x1_0_msmt17": {
+   "ms_per_crop_bs1": 36.562505718848115,
+   "ms_per_crop_bs8": 4.522760718828067,
+   "ms_per_crop_bs32": 4.520006875281979,
+   "ms_per_frame_real": 47.207417366250105,
+   "crops_per_frame": 5.4,
+   "fingerprint": "597e4fd2db6adbfe",
+   "batch_size": null,
+   "device": "cuda",
+   "gpu": {
+    "name": "NVIDIA GeForce GTX 1050 Ti",
+    "samples": 23,
+    "util_mean": 87.04347826086956,
+    "util_max": 99.0,
+    "vram_peak_mb": 455.0,
+    "vram_start_mb": 327.0,
+    "vram_total_mb": 4096.0,
+    "power_mean_w": null,
+    "temp_max_c": 72.0
+   }
+  }
+ },
+ "detector_s_per_frame": 0.08736789866622227
+}
