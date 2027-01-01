@@ -201,6 +201,8 @@ FPS covers detector, ReID and association (not camera motion or reading the imag
 14 validation videos (5,662 frames, 3840x2160), boats only, YOLOv8 nano trained on SeaDronesSee (960 px), NVIDIA
 GTX 1050 Ti. Full tables:
 [`results/SeaDronesSee-val__yolov8n_sdsmot_960/RESULTS.md`](results/SeaDronesSee-val__yolov8n_sdsmot_960/RESULTS.md).
+The ship model is the optional one from `setup.sh --ship-reid`, run later on the same detections:
+[`results/SeaDronesSee-val__yolov8n_sdsmot_960.ships/RESULTS.md`](results/SeaDronesSee-val__yolov8n_sdsmot_960.ships/RESULTS.md).
 How the data and the detector were chosen is explained [below](#people-vehicles-and-ships).
 
 | Tracker | ReID | HOTA | MOTA | MOTP | IDF1 | IDP | IDR | IDSW | FPS |
@@ -208,11 +210,14 @@ How the data and the detector were chosen is explained [below](#people-vehicles-
 | Deep OC-SORT | none | 77.03 | 84.78 | 84.57 | 91.44 | 97.48 | 86.10 | 3 | 66.9 |
 | Deep OC-SORT | OSNet-AIN, people | 76.91 | 84.75 | 84.57 | 91.22 | 97.26 | 85.89 | 5 | 18.2 |
 | Deep OC-SORT | OSNet-AIN, vehicles | 77.00 | 84.75 | 84.57 | 91.37 | 97.44 | 86.02 | 5 | 14.8 |
+| Deep OC-SORT | DINOv3, ships | 77.02 | 84.77 | 84.57 | 91.42 | 97.46 | 86.08 | 4 | 4.4 |
 | TrackTrack | OSNet-AIN, people | 77.55 | 86.70 | 84.20 | 92.32 | 96.06 | 88.86 | 0 | 18.1 |
-| TrackTrack | OSNet-AIN, vehicles | **77.57** | 86.72 | 84.20 | 92.33 | 96.07 | 88.86 | 0 | 14.7 |
+| TrackTrack | OSNet-AIN, vehicles | 77.57 | 86.72 | 84.20 | 92.33 | 96.07 | 88.86 | 0 | 14.7 |
+| TrackTrack | DINOv3, ships | **77.63** | 86.83 | 84.20 | 92.38 | 96.19 | 88.86 | 0 | 4.4 |
 | FastTracker | none | 76.07 | 84.58 | 83.79 | 91.04 | 96.17 | 86.42 | 3 | 69.2 |
 | FastTracker | OSNet-AIN, people | 76.00 | 84.39 | 83.79 | 90.95 | 95.97 | 86.42 | 3 | 18.3 |
 | FastTracker | OSNet-AIN, vehicles | 76.07 | 84.57 | 83.79 | 91.03 | 96.16 | 86.42 | 3 | 14.9 |
+| FastTracker | DINOv3, ships | 76.07 | 84.57 | 83.79 | 91.03 | 96.16 | 86.42 | 3 | 4.4 |
 
 FPS covers detector, ReID and association (not camera motion or reading the 4K images). Detector and ReID were timed on
 30 frames of SDS-01, with about 4 boats per frame; association is the average over all videos.
@@ -221,6 +226,8 @@ FPS covers detector, ReID and association (not camera motion or reading the 4K i
   that seldom overlap, so motion alone keeps the ids apart: no run has more than 5 ID switches. Use harder footage to
   compare ReID models for ships.
 - **The vehicle model is no real improvement over the person model** (at most 0.09 HOTA). Neither was trained on boats.
+- **The ship model does not change that.** It gives the best TrackTrack run by 0.07 HOTA, far too little to count, and needs
+  about four to six times as long per boat as the two small models (25.9 ms against 5.9 and 4.5 ms).
 - **Missed boats are the limit.** More than half of all misses come from SDS-06, where the detector finds two small,
   distant boats only some of the time and never with high confidence (20 to 45 HOTA, against 56 to 98 in the other videos).
 - These scores are higher than they would be on new footage, because the detector was trained on earlier parts of the same
@@ -354,7 +361,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt       # NVIDIA GPU: read "GPU" below first
 bash scripts/setup.sh                 # pinned third-party ReID code, weights, MOT17-50 (sha256-checked)
                                       # add --extra-reid to fetch and register four more person ReID models (710 MB),
-                                      # --vehicle-reid for three vehicle ones (1.8 GB)
+                                      # --vehicle-reid for three vehicle ones (1.8 GB), --ship-reid for a ship one (346 MB)
 python scripts/run_detection.py       # stage 1, cached in cache/           (yolo26l_1280: ~30 min on 4 CPU cores)
 python scripts/run_benchmark.py       # GMC -> embeddings -> tracking -> evaluation -> RESULTS.md
 python scripts/benchmark_speed.py     # isolated speed numbers -> speed.json (then re-run --stages report); --reid NAME for one model
@@ -444,6 +451,7 @@ reidbench/
   detect.py                   stage 1 (detections, two NMS sets)
   gmc.py                      sparse-optical-flow camera-motion compensation
   reid/backends.py            ReID backends: onnx | torchscript | torchreid | fastreid | custom (+ ONNX export & parity check)
+  reid/ships.py               builds the optional ship ReID model
   runners.py                  feeds cached inputs to each tracker, uniform output filter
   metrics/                    MOTA, MOTP, IDSW, IDP, IDR, IDF1, HOTA
   evaluate.py / report.py     scoring of tracker outputs, RESULTS.md / CSV generation
@@ -490,6 +498,16 @@ in [`references.bib`](references.bib)). Use these keys with `--reid`:
 
 The authors do not specify a licence for these three weight files; they are used here for non-commercial research and
 education only.
+
+`bash scripts/setup.sh --ship-reid` adds one for boats, trained on photos of ships, not on SeaDronesSee:
+
+| key | code | weights | input | trained on |
+|---|---|---|---|---|
+| `vit_base_dinov3_vesselreid` | timm DINOv3 ViT-B/16 | `vessel_reid_vit_base_dinov3.safetensors` | 224x224 | VesselReID |
+
+It is **Built with DINOv3** and comes under the DINOv3 License, which rules out military, weapons, nuclear and espionage
+uses; its training data is for non-commercial research only. Its author does not state the preprocessing, so the input size
+of their example and the usual ImageNet mean and std are used.
 
 The PyTorch models are exported to ONNX once and run with onnxruntime (`runtime: onnx`); the export
 is checked against PyTorch (cosine >= 0.9999) every time it is loaded. Set `runtime: torch` to run
@@ -581,9 +599,9 @@ The keys below point to them.
 | Trackers | `maggiolino2023deepocsort`, `shim2025tracktrack`, `hashempoor2025fasttracker` |
 | Methods the trackers build on | `aharon2022botsort` (camera motion, ReID fusion), `zhang2021bytetrack` (output filter) |
 | Evaluation | `bernardin2008clearmot`, `luiten2021hota`, `luiten2020trackeval` |
-| ReID models | `zhou2022osnetain`, `zhou2019osnet`, `zhou2019torchreid`, `he2023fastreid` |
+| ReID models | `zhou2022osnetain`, `zhou2019osnet`, `zhou2019torchreid`, `he2023fastreid`, `simeoni2025dinov3`, `sangiorgi2026detection` |
 | Detectors | `jocher2023yolov8`, `jocher2026yolo26`; `ge2021yolox` (mentioned for comparison only) |
-| Checkpoints | `ckpt_yolov8n`, `ckpt_yolov8n_sdsmot`, `ckpt_osnet_ain_msmt17`, `ckpt_osnet_ain_vehicle`, `ckpt_osnet_msmt17`, `ckpt_fastreid_sbs_msmt17`, `ckpt_yolo26`; with `--extra-reid`: `ckpt_osnet_ain_multi`, `ckpt_osnet_x025_msmt17`, `ckpt_fastreid_bot_s50_msmt17`, `ckpt_fastreid_sbs_s50_dance` (from the release of `lv2024diffmot`); with `--vehicle-reid`: `ckpt_fastreid_sbs_r50ibn_veri`, `ckpt_fastreid_bot_r50ibn_vehicleid`, `ckpt_fastreid_bot_r50ibn_veriwild` |
+| Checkpoints | `ckpt_yolov8n`, `ckpt_yolov8n_sdsmot`, `ckpt_osnet_ain_msmt17`, `ckpt_osnet_ain_vehicle`, `ckpt_osnet_msmt17`, `ckpt_fastreid_sbs_msmt17`, `ckpt_yolo26`; with `--extra-reid`: `ckpt_osnet_ain_multi`, `ckpt_osnet_x025_msmt17`, `ckpt_fastreid_bot_s50_msmt17`, `ckpt_fastreid_sbs_s50_dance` (from the release of `lv2024diffmot`); with `--vehicle-reid`: `ckpt_fastreid_sbs_r50ibn_veri`, `ckpt_fastreid_bot_r50ibn_vehicleid`, `ckpt_fastreid_bot_r50ibn_veriwild`; with `--ship-reid`: `ckpt_vit_base_dinov3_vesselreid` |
 
 ### Dataset credits
 
@@ -597,6 +615,7 @@ research and education only.
 | KITTI Tracking | vehicle sequences and ground truth | `geiger2012kitti` | CC BY-NC-SA 3.0, non-commercial |
 | TrafficMOT | vehicle sequences and ground truth | `liu2024trafficmot` | CC BY-NC-ND 4.0, non-commercial; no converted labels or images are shared here |
 | SeaDronesSee | ship sequences and ground truth | `varga2022seadronessee` | CC0 1.0 |
+| VesselReID | training data of the ship DINOv3 weights | `zhang2023vesselreid` | non-commercial research only, signed agreement |
 | VehicleID | training data of a fast-reid vehicle model | `liu2016deep` | academic purposes only, signed agreement |
 | VeRi, VERI-Wild | training data of the vehicle OSNet-AIN and fast-reid weights | `liu2018provid`, `lou2019veriwild` | given on request, non-commercial purposes only |
 | CompCars | training data of the vehicle OSNet-AIN weights | `yang2015compcars` | non-commercial research only |
@@ -612,6 +631,11 @@ The screenshots in `docs/` contain MOT17 frames with tracking overlays added. Th
 shared under the same CC BY-NC-SA 3.0 licence as MOT17, not under the licence of the code.
 
 ## Licences
+
+The code, documentation and published scores of this project are under the **MIT + No Capture License** (MITNC-1.1), see [`LICENSE`](LICENSE). It is
+source-available, not an OSI open-source licence: the grant leaves out the "Excluded Parties" defined there. It does not
+cover the parts below, which keep their own licences. Most datasets and ReID weights used here are for non-commercial
+research only.
 
 Vendored trackers and TrackEval are MIT (licence files kept next to the code). deep-person-reid (MIT)
 and fast-reid (Apache-2.0) are fetched by `scripts/setup.sh`, not vendored.

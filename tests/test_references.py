@@ -50,7 +50,8 @@ class References(unittest.TestCase):
         datasets = {"milan2016mot16", "wei2018msmt17", "lin2014coco", "russakovsky2015imagenet",
                     "lealtaixe2015mot15", "dendorfer2020mot20", "geiger2012kitti", "varga2022seadronessee",
                     "liu2024trafficmot", "zheng2015market", "li2014deepreid", "sun2022dancetrack",
-                    "liu2018provid", "lou2019veriwild", "liu2016deep", "yang2015compcars", "tafazzoli2017vmmrdb"}
+                    "liu2018provid", "lou2019veriwild", "liu2016deep", "zhang2023vesselreid",
+                    "yang2015compcars", "tafazzoli2017vmmrdb"}
         for key, (_, fields) in entries().items():
             if key in datasets or key.startswith("ckpt_"):
                 with self.subTest(key=key):
@@ -73,7 +74,7 @@ class References(unittest.TestCase):
                                         + re.escape(name.replace("\\_", "_")) + rf" {digest}\n")
 
     def test_extra_models_are_registered_after_the_download(self):
-        for option, count in (("extra", 4), ("vehicle", 3)):
+        for option, count in (("extra", 4), ("vehicle", 3), ("ship", 1)):
             with self.subTest(option=option):
                 block = SETUP.split(f'if [ -n "${option}" ]', 1)[1].split("\nfi\n", 1)[0]
                 fetched = re.findall(r"weights/([\w.-]+) [0-9a-f]{64}\b", block)
@@ -85,8 +86,9 @@ class References(unittest.TestCase):
         """Runs setup.sh in an empty folder with stand-ins for every command that downloads or loads something."""
         extra = {"osnet_ain_x1_0_multi", "osnet_x0_25_msmt17", "fastreid_bot_s50_msmt17", "fastreid_sbs_s50_dance"}
         vehicle = {"fastreid_sbs_r50ibn_veri", "fastreid_bot_r50ibn_vehicleid", "fastreid_bot_r50ibn_veriwild"}
-        for options, expected in (([], set()), (["--extra-reid"], extra), (["--vehicle-reid"], vehicle),
-                                  (["--vehicle-reid", "--extra-reid"], extra | vehicle), (["--vehicles"], None)):
+        ship = {"vit_base_dinov3_vesselreid"}
+        for options, expected in (([], set()), (["--ship-reid"], ship), (["--extra-reid"], extra), (["--vehicle-reid"], vehicle),
+                                  (["--ship-reid", "--vehicle-reid", "--extra-reid"], extra | vehicle | ship), (["--vehicles"], None)):
             with self.subTest(options=options), tempfile.TemporaryDirectory() as d:
                 root = Path(d)
                 for folder in ("bin", "scripts", "data/MOT17-50"):
@@ -113,7 +115,9 @@ class References(unittest.TestCase):
                 self.assertEqual({re.search(r"--name (\S+)", c)[1] for c in calls}, expected)
                 self.assertEqual(len(calls), len(expected))
                 for call in calls:
-                    self.assertEqual("--objects car boat" in call, re.search(r"--name (\S+)", call)[1] in vehicle)
+                    name = re.search(r"--name (\S+)", call)[1]
+                    self.assertEqual("--objects car boat" in call, name in vehicle)
+                    self.assertEqual("--objects boat" in call, name in ship)
 
 
 if __name__ == "__main__":
