@@ -3,7 +3,14 @@
 # Everything comes from GitHub, except the default ReID model (Hugging Face) and the vehicle one (OpenVINO).
 # KITTI, TrafficMOT and SeaDronesSee are not fetched: see scripts/prepare_dataset.py.
 set -euo pipefail
-case "${1:-}" in ""|--extra-reid) ;; *) echo "usage: bash scripts/setup.sh [--extra-reid]"; exit 2 ;; esac
+extra="" vehicle=""
+for option in "$@"; do
+  case "$option" in
+    --extra-reid) extra=1 ;;
+    --vehicle-reid) vehicle=1 ;;
+    *) echo "usage: bash scripts/setup.sh [--extra-reid] [--vehicle-reid]"; exit 2 ;;
+  esac
+done
 cd "$(dirname "$0")/.."
 
 clone() {  # url dir commit
@@ -44,8 +51,13 @@ fetch https://github.com/JDAI-CV/fast-reid/releases/download/v0.1.1/msmt_sbs_R50
 fetch https://media.githubusercontent.com/media/JongHoonJang/SSS/HEAD/backend/yolo7deep/strong_sort/deep/checkpoint/osnet_x1_0_msmt17.pth \
       weights/osnet_x1_0_msmt17.pth b7d73dc67c016fd044e4027ff856019496392a7aca8fa0ed56d862a1632c1cf2
 
+register() {  # name weights description options; checks the model and writes configs/checkpoints/<name>.yaml
+  [ -f "configs/checkpoints/$1.yaml" ] && return
+  python scripts/add_checkpoint.py --config configs/benchmark.yaml --runtime onnx --name "$1" --weights "weights/$2" --description "$3" "${@:4}"
+}
+
 # more person ReID models, about 710 MB, only with: bash scripts/setup.sh --extra-reid
-if [ "${1:-}" = "--extra-reid" ]; then
+if [ -n "$extra" ]; then
   # OSNet-AIN x1.0, MSMT17 + Market-1501 + CUHK03 (torchreid model zoo)
   fetch 'https://drive.usercontent.google.com/download?id=1YjJ1ZprCmaKG6MH2P9nScB9FL_Utf9t1&export=download&confirm=t' \
         weights/osnet_ain_ms_m_c.pth 65230b1b447240c8b9ee57bad249f63cad12e60c92f8511c427b4740fbf2f7f5
@@ -58,10 +70,6 @@ if [ "${1:-}" = "--extra-reid" ]; then
   # fast-reid SBS(S50), DanceTrack (the Deep OC-SORT model, copy in the DiffMOT release)
   fetch 'https://github.com/Kroery/DiffMOT/releases/download/v1.0/dance_sbs_S50.pth' \
         weights/dance_sbs_S50.pth 004beb12f0dd9dcf355bc57f5b8cc66b6904fc6d5599fb41ee9403c4c659ab29
-  register() {  # name weights description options; checks the model and writes configs/checkpoints/<name>.yaml
-    [ -f "configs/checkpoints/$1.yaml" ] && return
-    python scripts/add_checkpoint.py --config configs/benchmark.yaml --runtime onnx --name "$1" --weights "weights/$2" --description "$3" "${@:4}"
-  }
   register osnet_ain_x1_0_multi osnet_ain_ms_m_c.pth "torchreid OSNet-AIN x1.0, MSMT17 + Market-1501 + CUHK03" \
            --backend torchreid --arch osnet_ain_x1_0 --input-size 256 128
   register osnet_x0_25_msmt17 osnet_x0_25_msmt17.pth "torchreid OSNet x0.25, MSMT17" \
@@ -71,6 +79,22 @@ if [ "${1:-}" = "--extra-reid" ]; then
   # trained on DanceTrack; fast-reid has no config of that name, and this one has the same architecture
   register fastreid_sbs_s50_dance dance_sbs_S50.pth "fast-reid SBS(S50), DanceTrack" \
            --backend fastreid --fastreid-config configs/MSMT17/sbs_S50.yml --input-size 384 128
+fi
+
+# vehicle ReID models of the fast-reid model zoo, about 1.8 GB, only with: bash scripts/setup.sh --vehicle-reid
+if [ -n "$vehicle" ]; then
+  fetch 'https://github.com/JDAI-CV/fast-reid/releases/download/v0.1.1/veri_sbs_R50-ibn.pth' \
+        weights/veri_sbs_R50-ibn.pth 57fb9c17d88911ea64390bf5427f43511435e7f88f6eed9dbc969d4b611e53cd
+  fetch 'https://github.com/JDAI-CV/fast-reid/releases/download/v0.1.1/vehicleid_bot_R50-ibn.pth' \
+        weights/vehicleid_bot_R50-ibn.pth 48992dbfdb99b93c9a0c2f15dd27b7a738f8b8a7e49dd231391ed211f88d759a
+  fetch 'https://github.com/JDAI-CV/fast-reid/releases/download/v0.1.1/veriwild_bot_R50-ibn.pth' \
+        weights/veriwild_bot_R50-ibn.pth f591e4f7f31ce0be2f4079171cfc03fcbecab5ea5b40f9148c753b9c6f061e8e
+  register fastreid_sbs_r50ibn_veri veri_sbs_R50-ibn.pth "fast-reid SBS(R50-ibn), VeRi" --objects car boat \
+           --backend fastreid --fastreid-config configs/VeRi/sbs_R50-ibn.yml --input-size 256 256
+  register fastreid_bot_r50ibn_vehicleid vehicleid_bot_R50-ibn.pth "fast-reid BoT(R50-ibn), VehicleID" --objects car boat \
+           --backend fastreid --fastreid-config configs/VehicleID/bagtricks_R50-ibn.yml --input-size 256 256
+  register fastreid_bot_r50ibn_veriwild veriwild_bot_R50-ibn.pth "fast-reid BoT(R50-ibn), VERI-Wild" --objects car boat \
+           --backend fastreid --fastreid-config configs/VERIWild/bagtricks_R50-ibn.yml --input-size 256 256
 fi
 
 # MOT17-50: MOT17 train, 7 sequences, first 50% of frames of each (BoxMOT release asset)

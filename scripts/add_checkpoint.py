@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from reidbench.config import OBJECTS  # noqa: E402
 from reidbench.gpu import gpu_text  # noqa: E402
 from reidbench.register import BATCH, register_reid  # noqa: E402
 from reidbench.reid.backends import BACKENDS  # noqa: E402
@@ -33,6 +34,7 @@ def parse_args(argv=None):
     ap.add_argument("--bgr", action="store_true", help="the model expects BGR, not RGB")
     ap.add_argument("--runtime", choices=["torch", "onnx"], help="for PyTorch checkpoints (default torch)")
     ap.add_argument("--output", metavar="NAME", help="ONNX output holding the features (default: the first)")
+    ap.add_argument("--objects", nargs="+", choices=OBJECTS, help="offer the model only for these (default: for all)")
     ap.add_argument("--description")
     ap.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
     ap.add_argument("--config", help="main config file (default: $REIDBENCH_CONFIG or configs/benchmark.yaml)")
@@ -47,7 +49,8 @@ def register(a) -> Path:
     mean, std = ([0.0] * 3, [1.0] * 3) if a.no_normalize else (a.mean, a.std)
     r = register_reid(a.name, a.weights, backend=a.backend, arch=a.arch, fastreid_config=a.fastreid_config,
                       factory=a.factory, input_hw=a.input_size, mean=mean, std=std, rgb=not a.bgr, runtime=a.runtime,
-                      output=a.output, description=a.description, device=a.device, config=a.config, force=a.force)
+                      output=a.output, description=a.description, device=a.device, objects=a.objects,
+                      config=a.config, force=a.force)
     (h, w), gpu = r["input_hw"], r["gpu"]
     print(f"{a.name}: backend {r['spec']['backend']}, dim {r['dim']}, input {h}x{w}, device {r['device']}, "
           f"{r['ms_per_crop']:.2f} ms/crop at batch {BATCH}")

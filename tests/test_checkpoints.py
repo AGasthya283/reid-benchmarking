@@ -272,6 +272,38 @@ class Backends(Temp):
                 self.assertEqual((emb.h, emb.w), (64, 32))
                 np.testing.assert_allclose(emb(IMG, BOXES[:3]), want, atol=1e-5)
 
+    @unittest.skipUnless((backends.THIRD_PARTY / "fast-reid").is_dir(), "needs third_party/fast-reid")
+    def test_fastreid_learned_pooling(self):
+        """A file with a learned pooling exponent is used with that exponent, also when the config has a fixed one."""
+        base = backends.THIRD_PARTY / "fast-reid" / "configs" / "Base-bagtricks.yml"
+        config, build = self.tmp / "small.yml", backends.build_embedder
+        text = {"_BASE_": str(base), "INPUT": {"SIZE_TEST": [64, 32]}, "MODEL": {
+            "BACKBONE": {"DEPTH": "18x", "FEAT_DIM": 512}, "HEADS": {"POOL_LAYER": "GeneralizedMeanPooling"}}}
+        config.write_text(yaml.safe_dump(text))
+        spec = {"backend": "fastreid", "config": str(config), "weights": str(self.tmp / "a.pth")}
+        with mock.patch.object(backends, "_load_checkpoint", return_value={}), self.assertRaises(AssertionError):
+            torch.save({}, spec["weights"])
+            build(spec, device="cpu")
+        from fastreid.config import get_cfg
+        from fastreid.modeling.meta_arch import build_model
+
+        cfg = get_cfg()
+        cfg.merge_from_file(str(config))
+        cfg.MODEL.BACKBONE.PRETRAIN, cfg.MODEL.DEVICE = False, "cpu"
+        torch.manual_seed(0)
+        state = build_model(cfg).state_dict()
+        torch.save({"model": state}, spec["weights"])
+        fixed = build(spec, device="cpu")
+        self.assertEqual(fixed.model.heads.pool_layer.p, 3.0)
+        features = {}
+        for p in (3.0, 1.5):
+            torch.save({"model": {**state, "heads.pool_layer.p": torch.tensor([p])}}, spec["weights"])
+            emb = build(spec, device="cpu")
+            self.assertEqual(emb.model.heads.pool_layer.p.item(), p)
+            features[p] = emb(IMG, BOXES[:3])
+        np.testing.assert_allclose(features[3.0], fixed(IMG, BOXES[:3]), atol=1e-5)
+        self.assertGreater(np.abs(features[1.5] - features[3.0]).max(), 1e-3)
+
     def test_cuda_request_without_provider(self):
         import onnxruntime as ort
 
@@ -348,6 +380,15 @@ class AddCheckpoint(Temp):
         self.assertEqual(self.run_cli(*args)[0], 1)
         self.assertEqual(self.run_cli(*args, "--force", "--no-normalize", "--bgr")[0], 0)
         self.assertFalse(load_config(self.config)["reid_models"]["mine"]["rgb"])
+
+    def test_model_for_vehicles_only(self):
+        args = ("--name", "cars", "--weights", write_onnx(self.tmp / "d.onnx"), "--objects", "car", "boat")
+        self.assertEqual(self.run_cli(*args)[0], 0)
+        self.assertEqual(yaml.safe_load((self.config.parent / "checkpoints" / "cars.yaml").read_text())["objects"],
+                         ["car", "boat"])
+        self.assertNotIn("cars", load_config(self.config)["reid_models"])  # people are the default object
+        with self.assertRaises(ValueError):
+            register.register_reid("x", self.tmp / "d.onnx", objects=["plane"], config=self.config, device="cpu")
 
     def test_torchscript_and_factory_are_inferred(self):
         torch.jit.script(tiny_model().eval()).save(str(self.tmp / "ts.pt"))

@@ -4,8 +4,9 @@ A ready-made benchmark for **re-identification (ReID) checkpoints inside multi-o
 trackers**, for people, vehicles and ships. Upload a checkpoint or a detector in the dashboard, or register it with one command, and
 benchmark it in every tracker with MOTA, MOTP, HOTA, IDF1, IDP, IDR and ID switches
 ([how to](#benchmark-your-own-models)).
-There are published results for people ([MOT17](#more-person-reid-models-with-yolo26-l)), [cars](#vehicle-tracking-on-trafficmot) (TrafficMOT) and
-[ships](#ship-tracking-on-seadronessee) (SeaDronesSee); KITTI is supported too ([datasets](#people-vehicles-and-ships)). All paths are relative to the repository root.
+There are published results for people ([MOT17](#more-person-reid-models-with-yolo26-l)), cars
+([KITTI](#vehicle-tracking-on-kitti), [TrafficMOT](#vehicle-tracking-on-trafficmot)) and
+ships ([SeaDronesSee](#ship-tracking-on-seadronessee)); see also [how the data is scored](#people-vehicles-and-ships). All paths are relative to the repository root.
 
 The defaults are **YOLOv8 nano** as detector and **OSNet-AIN x1.0** (MSMT17) as ReID model
 ([results](#results-with-the-default-models)).
@@ -119,6 +120,47 @@ trained on MSMT17. None of them was trained on MOT17. In FastTracker four of the
   needs about a quarter of its time per person. The two fast-reid models take 4 to 7 times as long as the default, with
   no consistent gain.
 
+### Vehicle tracking on KITTI
+
+21 training videos (8,008 frames from a driving car), class Car, YOLO26-L (1280 px), NVIDIA GTX 1050 Ti. Full tables:
+[`results/KITTI-train__yolo26l_1280/RESULTS.md`](results/KITTI-train__yolo26l_1280/RESULTS.md).
+The fast-reid models are the optional ones from `setup.sh --vehicle-reid`. How the data is scored is explained
+[below](#people-vehicles-and-ships).
+
+| Tracker | ReID | HOTA | MOTA | MOTP | IDF1 | IDP | IDR | IDSW | ms/crop | FPS |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Deep OC-SORT | none | 64.88 | 71.45 | 83.02 | 79.61 | 90.55 | 71.02 | 92 | - | 11.2 |
+| Deep OC-SORT | OSNet-AIN, people | 64.99 | 71.42 | 83.03 | 80.05 | 91.09 | 71.40 | 90 | 4.5 | 7.3 |
+| Deep OC-SORT | OSNet-AIN, vehicles | **65.12** | 71.42 | 83.03 | 80.55 | 91.68 | 71.83 | 85 | 5.9 | 6.6 |
+| Deep OC-SORT | fast-reid SBS, VeRi | 64.99 | 71.43 | 83.02 | 80.07 | 91.10 | 71.42 | 90 | 13.4 | 4.5 |
+| Deep OC-SORT | fast-reid BoT, VehicleID | 65.01 | 71.43 | 83.02 | 80.14 | 91.18 | 71.48 | 93 | 12.0 | 4.8 |
+| Deep OC-SORT | fast-reid BoT, VERI-Wild | 65.02 | 71.42 | 83.03 | 80.17 | 91.21 | 71.51 | 90 | 12.1 | 4.7 |
+| TrackTrack | OSNet-AIN, people | 67.52 | 75.03 | 82.40 | 82.63 | 89.96 | 76.41 | 70 | 4.5 | 7.4 |
+| TrackTrack | OSNet-AIN, vehicles | 67.81 | 75.44 | 82.44 | 83.36 | 91.69 | 76.41 | 81 | 5.9 | 6.7 |
+| TrackTrack | fast-reid SBS, VeRi | **67.84** | 75.36 | 82.45 | 83.33 | 91.31 | 76.63 | 73 | 13.4 | 4.5 |
+| TrackTrack | fast-reid BoT, VehicleID | 67.50 | 75.24 | 82.36 | 82.82 | 90.15 | 76.60 | 69 | 12.0 | 4.8 |
+| TrackTrack | fast-reid BoT, VERI-Wild | 67.54 | 74.97 | 82.39 | 82.98 | 90.39 | 76.69 | 77 | 12.1 | 4.7 |
+| FastTracker | none | 59.60 | 62.04 | 76.92 | 76.71 | 78.63 | 74.88 | 260 | - | 11.4 |
+| FastTracker | OSNet-AIN, people | **59.79** | 62.22 | 76.95 | 77.00 | 78.96 | 75.14 | 239 | 4.5 | 7.4 |
+| FastTracker | OSNet-AIN, vehicles | 59.78 | 62.23 | 76.93 | 76.94 | 78.89 | 75.09 | 243 | 5.9 | 6.7 |
+| FastTracker | fast-reid SBS, VeRi | 59.77 | 62.17 | 76.93 | 76.94 | 78.89 | 75.09 | 242 | 13.4 | 4.5 |
+| FastTracker | fast-reid BoT, VehicleID | 59.78 | 62.26 | 76.94 | 77.00 | 78.96 | 75.13 | 239 | 12.0 | 4.8 |
+| FastTracker | fast-reid BoT, VERI-Wild | 59.77 | 62.22 | 76.95 | 76.94 | 78.89 | 75.09 | 241 | 12.1 | 4.7 |
+
+FPS covers detector, ReID and association (not camera motion or reading the images). Detector and ReID were timed on
+30 frames of KITTI-0000, with about 5 cars per frame; association is the average over all videos.
+KITTI-0017 has no scored cars, so it shows 0.0 HOTA in the full tables; it does not affect the combined scores.
+
+- **ReID helps a little.** With a ReID model, HOTA rises by 0.11 to 0.24 in Deep OC-SORT and by 0.17 to 0.19 in
+  FastTracker. At least 8 of the 21 videos get other tracks than without ReID, so unlike TrafficMOT this data does
+  react to the model.
+- **The vehicle models are close to each other and to the person model.** HOTA differs by at most 0.13 in Deep OC-SORT,
+  0.34 in TrackTrack and 0.02 in FastTracker. That is too little, on 21 videos, to call it a ranking.
+- **The default vehicle model is the best value.** OSNet-AIN for vehicles is first in Deep OC-SORT and within 0.03 HOTA
+  of the best in the other two, and takes about half the time per car of the three fast-reid models.
+- **The tracker matters more than the ReID model.** The best TrackTrack run is 2.7 HOTA above the best Deep OC-SORT run
+  and 8.1 above the best FastTracker run. FastTracker is the only one that does not correct for the camera's own motion.
+
 ### Vehicle tracking on TrafficMOT
 
 27 videos of 30 frames, cars only, NVIDIA GTX 1050 Ti. Full tables:
@@ -149,8 +191,8 @@ FPS covers detector, ReID and association (not camera motion or reading the imag
 
 - **These videos cannot rank ReID models.** Deep OC-SORT and FastTracker give the same tracks with and without ReID: the
   confidently detected cars seldom overlap enough for a match to be in doubt, so position and motion already settle it.
-  TrackTrack changes by at most 0.28 HOTA between the two models. Use longer or harder videos to compare vehicle ReID
-  models.
+  TrackTrack changes by at most 0.28 HOTA between the two models. Use [KITTI](#vehicle-tracking-on-kitti) to compare
+  vehicle ReID models.
 - **The detector decides the score.** Of the cars at least 40 pixels high, YOLO26-L finds 94% with a confidence of 0.6 or
   more (the limit of Deep OC-SORT and TrackTrack), YOLOv8 nano 46%. Below 20 pixels it is 23% and 2%.
 
@@ -311,7 +353,8 @@ git clone <this repo> reid-benchmarking && cd reid-benchmarking
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt       # NVIDIA GPU: read "GPU" below first
 bash scripts/setup.sh                 # pinned third-party ReID code, weights, MOT17-50 (sha256-checked)
-                                      # add --extra-reid to fetch and register four more person ReID models (710 MB)
+                                      # add --extra-reid to fetch and register four more person ReID models (710 MB),
+                                      # --vehicle-reid for three vehicle ones (1.8 GB)
 python scripts/run_detection.py       # stage 1, cached in cache/           (yolo26l_1280: ~30 min on 4 CPU cores)
 python scripts/run_benchmark.py       # GMC -> embeddings -> tracking -> evaluation -> RESULTS.md
 python scripts/benchmark_speed.py     # isolated speed numbers -> speed.json (then re-run --stages report); --reid NAME for one model
@@ -437,6 +480,17 @@ in [`references.bib`](references.bib)). Use these keys with `--reid`:
 | `fastreid_bot_s50_msmt17` | fast-reid | `msmt_bot_S50.pth` | 256x128 | MSMT17 |
 | `fastreid_sbs_s50_dance` | fast-reid | `dance_sbs_S50.pth` | 384x128 | DanceTrack; built with the MSMT17 config of the same architecture |
 
+`bash scripts/setup.sh --vehicle-reid` adds three for cars and boats, all trained on road vehicles:
+
+| key | code | weights | input | trained on |
+|---|---|---|---|---|
+| `fastreid_sbs_r50ibn_veri` | fast-reid | `veri_sbs_R50-ibn.pth` | 256x256 | VeRi |
+| `fastreid_bot_r50ibn_vehicleid` | fast-reid | `vehicleid_bot_R50-ibn.pth` | 256x256 | VehicleID; the file holds a learned pooling exponent, which replaces the fixed one of the config |
+| `fastreid_bot_r50ibn_veriwild` | fast-reid | `veriwild_bot_R50-ibn.pth` | 256x256 | VERI-Wild |
+
+The authors do not specify a licence for these three weight files; they are used here for non-commercial research and
+education only.
+
 The PyTorch models are exported to ONNX once and run with onnxruntime (`runtime: onnx`); the export
 is checked against PyTorch (cosine >= 0.9999) every time it is loaded. Set `runtime: torch` to run
 PyTorch directly. `scripts/sanity_reid.py` gives identical results for both runtimes.
@@ -460,7 +514,9 @@ take pre-computed inputs; association logic and hyper-parameters are the publish
   (`grid_off`); fixed an upstream crash when embeddings are off (adaptive weighting called on an int).
 * **TrackTrack** ([kamkyu94/TrackTrack](https://github.com/kamkyu94/TrackTrack) @ ee7f1c5):
   warp matrix passed to `update()` instead of being read from `GMC-<seq>.txt`; vectorised (identical)
-  IoU. TrackTrack's cost always includes cosine distance, so it has no "no-ReID" row.
+  IoU; the Kalman filter's covariance is kept symmetric, because rounding errors crashed it on long
+  tracks filmed from a driving car. TrackTrack's cost always includes cosine distance, so it has no
+  "no-ReID" row.
 * **FastTracker** ([Hamidreza-Hashempoor/FastTracker](https://github.com/Hamidreza-Hashempoor/FastTracker) @ d35eeda):
   FastTracker's association is motion/IoU only (its "occlusion-aware re-identification" is
   geometric). To benchmark it *with* ReID we added the BoT-SORT appearance fusion to its first and
@@ -527,7 +583,7 @@ The keys below point to them.
 | Evaluation | `bernardin2008clearmot`, `luiten2021hota`, `luiten2020trackeval` |
 | ReID models | `zhou2022osnetain`, `zhou2019osnet`, `zhou2019torchreid`, `he2023fastreid` |
 | Detectors | `jocher2023yolov8`, `jocher2026yolo26`; `ge2021yolox` (mentioned for comparison only) |
-| Checkpoints | `ckpt_yolov8n`, `ckpt_yolov8n_sdsmot`, `ckpt_osnet_ain_msmt17`, `ckpt_osnet_ain_vehicle`, `ckpt_osnet_msmt17`, `ckpt_fastreid_sbs_msmt17`, `ckpt_yolo26`; with `--extra-reid`: `ckpt_osnet_ain_multi`, `ckpt_osnet_x025_msmt17`, `ckpt_fastreid_bot_s50_msmt17`, `ckpt_fastreid_sbs_s50_dance` (from the release of `lv2024diffmot`) |
+| Checkpoints | `ckpt_yolov8n`, `ckpt_yolov8n_sdsmot`, `ckpt_osnet_ain_msmt17`, `ckpt_osnet_ain_vehicle`, `ckpt_osnet_msmt17`, `ckpt_fastreid_sbs_msmt17`, `ckpt_yolo26`; with `--extra-reid`: `ckpt_osnet_ain_multi`, `ckpt_osnet_x025_msmt17`, `ckpt_fastreid_bot_s50_msmt17`, `ckpt_fastreid_sbs_s50_dance` (from the release of `lv2024diffmot`); with `--vehicle-reid`: `ckpt_fastreid_sbs_r50ibn_veri`, `ckpt_fastreid_bot_r50ibn_vehicleid`, `ckpt_fastreid_bot_r50ibn_veriwild` |
 
 ### Dataset credits
 
@@ -541,7 +597,8 @@ research and education only.
 | KITTI Tracking | vehicle sequences and ground truth | `geiger2012kitti` | CC BY-NC-SA 3.0, non-commercial |
 | TrafficMOT | vehicle sequences and ground truth | `liu2024trafficmot` | CC BY-NC-ND 4.0, non-commercial; no converted labels or images are shared here |
 | SeaDronesSee | ship sequences and ground truth | `varga2022seadronessee` | CC0 1.0 |
-| VeRi, VERI-Wild | training data of the vehicle OSNet-AIN weights | `liu2018provid`, `lou2019veriwild` | given on request, non-commercial purposes only |
+| VehicleID | training data of a fast-reid vehicle model | `liu2016deep` | academic purposes only, signed agreement |
+| VeRi, VERI-Wild | training data of the vehicle OSNet-AIN and fast-reid weights | `liu2018provid`, `lou2019veriwild` | given on request, non-commercial purposes only |
 | CompCars | training data of the vehicle OSNet-AIN weights | `yang2015compcars` | non-commercial research only |
 | VMMRdb | training data of the vehicle OSNet-AIN weights | `tafazzoli2017vmmrdb` | MIT |
 | Market-1501 | training data of the multi-source OSNet-AIN weights | `zheng2015market` | licence not specified on the official page; used here for non-commercial research and education only |
