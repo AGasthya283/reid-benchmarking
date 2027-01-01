@@ -413,24 +413,30 @@ with environment variables instead of editing the file:
 | `STREAMLIT_SERVER_ADDRESS` | `localhost` | address to listen on; use `0.0.0.0` only in a container or behind an authenticated proxy |
 | `STREAMLIT_SERVER_PORT` | `8501` | port to listen on |
 
-The dataset (people, vehicles or ships) and the detector chosen in the sidebar apply to every page. Pick `yolo26l_1280` to see the main published grid.
+The sidebar lists the pages in three groups: **Results**, **Try it out** and **Setup**. Below them, **Benchmark data** holds
+the dataset (people, vehicles or ships) and the detector, which apply to every page, and **Embedding caches** opens to show
+which ReID models have saved features. Pick `yolo26l_1280` to see the main published grid.
 When a detector has several sets of results (`--label`), **Results** in the sidebar switches between them.
 Runs made with a model that was replaced since are hidden until the benchmark is run again.
 
 | Page | What it does |
 |---|---|
 | **Models** | upload a detector or a ReID checkpoint, set its input options, and get it checked and registered |
-| **Leaderboard** | all tracker x ReID runs (HOTA / AssA / IDF1 / IDP / IDR / IDSW / MOTA / MOTP), grouped bar chart, per-sequence heat-table, isolated speed numbers |
+| **Leaderboard** | all tracker x ReID runs (HOTA / AssA / IDF1 / IDP / IDR / IDSW / MOTA / MOTP), grouped bar chart, with per-sequence heat-table and isolated speed numbers on tabs of their own |
 | **Video viewer** | two runs side by side on a sequence: frame scrubber or rendered MP4, ID colours + trails, optional GT boxes, ID switches vs GT flagged in red |
 | **Live replay** | a sequence streamed as a simulated camera feed (real-time, 0.25-4x or max speed) and tracked online frame by frame from the benchmark caches; live counters for active tracks, identities and association latency |
 | **Test bench** | pick tracker + ReID + sequences, move the hyper-parameter sliders, *Run & evaluate*: re-tracks from the caches and scores them in seconds, with deltas against the benchmark defaults; download the parameters as YAML |
 | **Test videos** | the full live chain (detector -> ReID -> GMC -> tracker) on a simulated test video or an uploaded clip, with per-stage latency, and downloadable annotated MP4 + MOT-format tracks |
 
-| Video viewer | Live replay |
+| Leaderboard | Video viewer |
 |---|---|
-| ![viewer](docs/screenshots/viewer.png) | ![live](docs/screenshots/live.png) |
-| **Test bench** | **Test videos** |
-| ![bench](docs/screenshots/bench.png) | ![test videos](docs/screenshots/videos.png) |
+| ![leaderboard](docs/screenshots/leaderboard.png) | ![viewer](docs/screenshots/viewer.png) |
+| **Live replay: people (MOT17)** | **Live replay: vehicles (KITTI)** |
+| ![live, people](docs/screenshots/live.png) | ![live, vehicles](docs/screenshots/live_vehicles.png) |
+| **Live replay: boats (SeaDronesSee)** | **Test bench** |
+| ![live, boats](docs/screenshots/live_boats.png) | ![bench](docs/screenshots/bench.png) |
+| **Test videos** | **Models** |
+| ![test videos](docs/screenshots/videos.png) | ![models](docs/screenshots/models.png) |
 
 Annotated result videos for the benchmark runs can also be rendered offline:
 `python scripts/make_videos.py --tracked [--runs tracktrack__osnet_x1_0_msmt17] [--seqs MOT17-04]`.
@@ -627,8 +633,9 @@ research and education only.
 | COCO | training data of the YOLOv8 and YOLO26 detectors | `lin2014coco` | annotations CC BY 4.0; images follow the Flickr terms of use |
 | ImageNet | training data of the YOLO26n-cls stand-in | `russakovsky2015imagenet` | not confirmed from the official site; used here for non-commercial research and education only |
 
-The screenshots in `docs/` contain MOT17 frames with tracking overlays added. They are
-shared under the same CC BY-NC-SA 3.0 licence as MOT17, not under the licence of the code.
+The screenshots in `docs/` contain frames of MOT17, KITTI Tracking (`live_vehicles.png`) and SeaDronesSee
+(`live_boats.png`) with tracking overlays added. Those with MOT17 and KITTI frames are shared under the same
+CC BY-NC-SA 3.0 licence as the two datasets, not under the licence of the code. SeaDronesSee is CC0 1.0.
 
 ## Licences
 
