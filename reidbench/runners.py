@@ -15,6 +15,9 @@ from types import SimpleNamespace
 
 import numpy as np
 
+TRACKER_NAMES = {"deepocsort": "Deep OC-SORT", "tracktrack": "TrackTrack", "fasttracker": "FastTracker"}
+NEEDS_REID = {"tracktrack"}  # no appearance-free configuration
+
 
 def _frame_slices(frames: np.ndarray, n_frames: int):
     """Row ranges per frame (rows are sorted by frame)."""
@@ -55,9 +58,9 @@ class TrackTrackRunner(_Base):
 
         c = dict(cfg)
         self.use_cmc = c.pop("cmc", True)
-        args = SimpleNamespace(**c)
+        # TrackTrack switches dataset-specific behaviour on the data_path string
+        args = SimpleNamespace(**{"data_path": "MOT17/", **c})
         args.max_time_lost = int(round(c.pop("max_time_lost_s", 2.0) * seq.fps))
-        args.data_path = "MOT17/"  # TrackTrack switches dataset-specific behaviour on this string
         self.t = Tracker(args, seq.name)
 
     @staticmethod
@@ -98,10 +101,16 @@ class FastTrackerRunner(_Base):
 RUNNERS = {"deepocsort": DeepOCSortRunner, "tracktrack": TrackTrackRunner, "fasttracker": FastTrackerRunner}
 
 
+def make_runner(tracker: str, tcfg: dict, seq, use_reid: bool):
+    if tracker not in RUNNERS:
+        raise ValueError(f"unknown tracker {tracker!r}; known trackers: {', '.join(RUNNERS)}")
+    return RUNNERS[tracker](tcfg, seq, use_reid)
+
+
 def run_sequence(tracker: str, tcfg: dict, seq, dets: dict, emb: np.ndarray | None, warps: np.ndarray,
                  out_filter: dict):
     """Returns (rows, seconds) where rows are MOT-format result lines."""
-    runner = RUNNERS[tracker](tcfg, seq, emb is not None)
+    runner = make_runner(tracker, tcfg, seq, emb is not None)
     sl = _frame_slices(dets["frame"], seq.length)
     box, score, std_mask = dets["box"].astype(np.float64), dets["score"].astype(np.float64), dets["std"]
     if emb is None:

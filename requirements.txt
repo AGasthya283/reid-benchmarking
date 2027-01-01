@@ -5,14 +5,16 @@ pyyaml
 lap
 filterpy
 onnx
-onnxruntime>=1.18
-torch>=2.2
-torchvision>=0.17
-ultralytics>=8.4      # YOLO26 detector + yolo26n-cls for the ReID stand-in
+onnxruntime-gpu>=1.21; platform_system != "Darwin"  # also runs on the CPU; don't install next to onnxruntime
+onnxruntime>=1.21; platform_system == "Darwin"
+torch>=2.6            # restricted loading of checkpoints; older GPUs need a matching CUDA build, see README "GPU"
+torchvision>=0.21
+ultralytics>=8.4.67   # detectors (first version that can load .pt files in restricted mode)
 yacs                  # fast-reid config system
 gdown                 # imported (not used) by torchreid model files
 termcolor             # fast-reid logging
 tabulate              # fast-reid
+timm>=1.0.20          # DINOv3 ship ReID model (setup.sh --ship-reid); also installs safetensors
 streamlit>=1.40       # testing platform (app/streamlit_app.py)
 imageio-ffmpeg        # bundled ffmpeg for browser-playable H.264 test / result videos
 pandas

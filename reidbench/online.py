@@ -16,7 +16,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .runners import RUNNERS
+from .runners import make_runner
 
 
 @dataclass
@@ -81,7 +81,7 @@ class CachedSource:
 
 
 class LiveSource:
-    """Runs detector + ReID + GMC on each frame (CPU: detector dominates)."""
+    """Runs detector + ReID + GMC on each frame (devices are those of the detector and embedder)."""
 
     def __init__(self, detector, det_kw: dict, embedder=None, std_iou=0.80, embed_min_score=0.0):
         from .detect import nms_mask
@@ -126,7 +126,7 @@ class OnlineTracker:
     (frame, id, x, y, w, h, score), the std detections, and per-stage timings in ms."""
 
     def __init__(self, tracker: str, tracker_cfg: dict, seq, source, use_reid: bool, out_filter: dict):
-        self.runner = RUNNERS[tracker](tracker_cfg, seq, use_reid)
+        self.runner = make_runner(tracker, tracker_cfg, seq, use_reid)
         self.source, self.use_reid = source, use_reid
         self.min_area, self.max_ar = out_filter["min_box_area"], out_filter["max_aspect_ratio"]
 

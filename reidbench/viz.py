@@ -32,8 +32,11 @@ def load_mot(path_or_rows) -> np.ndarray:
 
 
 def load_gt(seq_root: Path) -> np.ndarray:
-    """Pedestrian GT (class 1, considered) -> (N, 7) [frame, id, x, y, w, h, vis]."""
-    g = np.loadtxt(Path(seq_root) / "gt" / "gt.txt", delimiter=",", ndmin=2)
+    """Ground truth of the tracked object (class 1, considered) -> (N, 7) [frame, id, x, y, w, h, vis]."""
+    path = Path(seq_root) / "gt" / "gt.txt"
+    if not path.stat().st_size:  # nothing to track in this sequence
+        return np.zeros((0, 7))
+    g = np.loadtxt(path, delimiter=",", ndmin=2)
     g = g[(g[:, 6] == 1) & (g[:, 7] == 1)]
     return g[:, [0, 1, 2, 3, 4, 5, 8]]
 
@@ -52,7 +55,7 @@ def by_frame(a: np.ndarray) -> dict[int, np.ndarray]:
 def id_switch_frames(tracks: np.ndarray, gt: np.ndarray, iou_thr: float = 0.5) -> dict[int, set]:
     """Cheap per-frame ID-switch detector for display: greedily match tracks to GT by IoU each frame,
     and flag a track box when the GT identity it covers was last covered by a different track id.
-    (Display aid only; official IDSW comes from TrackEval.)"""
+    (Display aid only; the benchmark IDSW comes from reidbench/metrics.)"""
     tf, gf = by_frame(tracks), by_frame(gt)
     last: dict[int, int] = {}
     flags: dict[int, set] = {}

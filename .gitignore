@@ -9,4 +9,44 @@ __pycache__/
 # raw tracker outputs and TrackEval GT copies (regenerable; metrics are committed)
 /results/*/trackers/*/data/
 /results/*/gt/
+# what a run was made from; only of use next to this computer's cache
+/results/*/trackers/*/inputs.json
 /results/*/videos/
+# local Python environment
+/.venv/
+# models registered on this computer (may hold local paths)
+/configs/checkpoints/
+/configs/detectors/
+
+# No model weights, wherever they are
+*.pt
+*.pth
+*.onnx
+*.onnx.data
+*.torchscript
+*.safetensors
+*.ckpt
+*.engine
+*.tflite
+*.h5
+*.weights
+# No videos
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
+*.m4v
+*.mpg
+*.mpeg
+*.wmv
+# No GIFs or images, except approved ones. Add one line per approved file, for example: !/docs/demo.gif
+*.gif
+*.png
+*.jpg
+*.jpeg
+*.webp
+!/docs/screenshots/viewer.png
+!/docs/screenshots/live.png
+!/docs/screenshots/bench.png
+!/docs/screenshots/videos.png
