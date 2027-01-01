@@ -91,5 +91,8 @@ class KalmanFilter(object):
         innovation = measurement - projected_mean
         new_mean = mean + np.dot(innovation, kalman_gain.T)
         new_covariance = covariance - np.linalg.multi_dot((kalman_gain, projected_cov, kalman_gain.T))
+        # reid-benchmarking: keep the covariance symmetric. Camera motion that zooms in (a driving car) magnifies
+        # rounding errors every frame, until long tracks get negative variances and the next update fails.
+        new_covariance = (new_covariance + new_covariance.T) / 2
 
         return new_mean, new_covariance
