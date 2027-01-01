@@ -6,7 +6,8 @@ benchmark it in every tracker with MOTA, MOTP, HOTA, IDF1, IDP, IDR and ID switc
 ([how to](#benchmark-your-own-models)).
 There are published results for people ([MOT17](#more-person-reid-models-with-yolo26-l)), cars
 ([KITTI](#vehicle-tracking-on-kitti), [TrafficMOT](#vehicle-tracking-on-trafficmot)) and
-ships ([SeaDronesSee](#ship-tracking-on-seadronessee)); see also [how the data is scored](#people-vehicles-and-ships). All paths are relative to the repository root.
+ships ([SeaDronesSee](#ship-tracking-on-seadronessee)); [YOLO26 nano](#yolo26-nano-on-every-dataset) was run on all of
+them; see also [how the data is scored](#people-vehicles-and-ships). All paths are relative to the repository root.
 
 The defaults are **YOLOv8 nano** as detector and **OSNet-AIN x1.0** (MSMT17) as ReID model
 ([results](#results-with-the-default-models)).
@@ -189,7 +190,7 @@ How the data is scored is explained [below](#people-vehicles-and-ships).
 FPS covers detector, ReID and association (not camera motion or reading the images). Detector and ReID were timed on the
 30 frames of one crowded video; association is the average over all videos.
 
-- **These videos cannot rank ReID models.** Deep OC-SORT and FastTracker give the same tracks with and without ReID: the
+- **These videos cannot rank ReID models.** With these two detectors, Deep OC-SORT and FastTracker give the same tracks with and without ReID: the
   confidently detected cars seldom overlap enough for a match to be in doubt, so position and motion already settle it.
   TrackTrack changes by at most 0.28 HOTA between the two models. Use [KITTI](#vehicle-tracking-on-kitti) to compare
   vehicle ReID models.
@@ -223,7 +224,7 @@ FPS covers detector, ReID and association (not camera motion or reading the 4K i
 30 frames of SDS-01, with about 4 boats per frame; association is the average over all videos.
 
 - **ReID makes almost no difference here.** Within each tracker, HOTA changes by 0.12 at most. The videos show few boats
-  that seldom overlap, so motion alone keeps the ids apart: no run has more than 5 ID switches. Use harder footage to
+  that seldom overlap, so motion alone keeps the ids apart: no run in this table has more than 5 ID switches. Use harder footage to
   compare ReID models for ships.
 - **The vehicle model is no real improvement over the person model** (at most 0.09 HOTA). Neither was trained on boats.
 - **The ship model does not change that.** It gives the best TrackTrack run by 0.07 HOTA, far too little to count, and needs
@@ -232,6 +233,65 @@ FPS covers detector, ReID and association (not camera motion or reading the 4K i
   distant boats only some of the time and never with high confidence (20 to 45 HOTA, against 56 to 98 in the other videos).
 - These scores are higher than they would be on new footage, because the detector was trained on earlier parts of the same
   recordings.
+
+### YOLO26 nano on every dataset
+
+The `yolo26n_960` detector (YOLO26 nano, 960 px, trained on COCO) with the small OSNet-AIN
+models (people; for cars and boats also vehicles), NVIDIA GTX 1050 Ti. Full tables:
+[MOT17-50](results/MOT17-50__yolo26n_960/RESULTS.md), [TrafficMOT](results/TrafficMOT__yolo26n_960/RESULTS.md),
+[KITTI](results/KITTI-train__yolo26n_960/RESULTS.md), [SeaDronesSee](results/SeaDronesSee-val__yolo26n_960/RESULTS.md).
+Run it with `--detector yolo26n_960`.
+
+| Dataset | Tracker | ReID | HOTA | MOTA | MOTP | IDF1 | IDP | IDR | IDSW | FPS |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| MOT17-50 (people) | Deep OC-SORT | none | 35.96 | 26.22 | 83.73 | 38.73 | 83.94 | 25.17 | 62 | 55.7 |
+|  | Deep OC-SORT | OSNet-AIN, people | 36.04 | 26.22 | 83.72 | 38.78 | 84.05 | 25.21 | 62 | 3.6 |
+|  | TrackTrack | OSNet-AIN, people | **40.25** | 29.79 | 82.63 | 44.09 | 83.66 | 29.93 | 50 | 3.6 |
+|  | FastTracker | none | 38.69 | 28.09 | 81.71 | 41.80 | 80.00 | 28.29 | 61 | 60.3 |
+|  | FastTracker | OSNet-AIN, people | 38.83 | 27.97 | 81.70 | 42.04 | 80.33 | 28.47 | 67 | 3.6 |
+| TrafficMOT (cars) | Deep OC-SORT | none | 43.84 | 22.99 | 92.62 | 40.63 | 88.32 | 26.38 | 3 | 62.8 |
+|  | Deep OC-SORT | OSNet-AIN, people | **43.87** | 23.01 | 92.62 | 40.71 | 88.50 | 26.43 | 1 | 8.9 |
+|  | Deep OC-SORT | OSNet-AIN, vehicles | **43.87** | 23.01 | 92.62 | 40.71 | 88.50 | 26.43 | 1 | 7.0 |
+|  | TrackTrack | OSNet-AIN, people | 42.36 | 22.47 | 92.41 | 39.07 | 91.23 | 24.86 | 0 | 8.9 |
+|  | TrackTrack | OSNet-AIN, vehicles | 42.17 | 22.42 | 92.47 | 38.79 | 91.72 | 24.60 | 1 | 7.0 |
+|  | FastTracker | none | 41.28 | 21.51 | 87.80 | 38.94 | 87.30 | 25.06 | 1 | 65.6 |
+|  | FastTracker | OSNet-AIN, people | 41.28 | 21.51 | 87.80 | 38.94 | 87.30 | 25.06 | 1 | 8.9 |
+|  | FastTracker | OSNet-AIN, vehicles | 41.28 | 21.51 | 87.80 | 38.94 | 87.30 | 25.06 | 1 | 7.1 |
+| KITTI (cars) | Deep OC-SORT | none | 46.29 | 43.92 | 85.35 | 59.68 | 95.43 | 43.42 | 39 | 85.7 |
+|  | Deep OC-SORT | OSNet-AIN, people | 46.29 | 43.93 | 85.35 | 59.69 | 95.44 | 43.43 | 39 | 11.6 |
+|  | Deep OC-SORT | OSNet-AIN, vehicles | 46.29 | 43.95 | 85.35 | 59.71 | 95.46 | 43.44 | 38 | 9.1 |
+|  | TrackTrack | OSNet-AIN, people | **49.80** | 46.98 | 84.82 | 62.41 | 94.27 | 46.64 | 31 | 11.6 |
+|  | TrackTrack | OSNet-AIN, vehicles | 49.48 | 46.70 | 84.93 | 62.54 | 96.32 | 46.30 | 26 | 9.2 |
+|  | FastTracker | none | 44.82 | 40.03 | 79.72 | 58.71 | 83.36 | 45.32 | 82 | 91.3 |
+|  | FastTracker | OSNet-AIN, people | 44.84 | 39.91 | 79.78 | 58.87 | 83.54 | 45.45 | 77 | 11.7 |
+|  | FastTracker | OSNet-AIN, vehicles | 44.84 | 39.91 | 79.78 | 58.88 | 83.54 | 45.45 | 77 | 9.2 |
+| SeaDronesSee (boats) | Deep OC-SORT | none | 39.19 | 37.09 | 80.59 | 46.61 | 85.38 | 32.06 | 11 | 60.2 |
+|  | Deep OC-SORT | OSNet-AIN, people | 39.19 | 37.09 | 80.59 | 46.61 | 85.38 | 32.06 | 11 | 13.9 |
+|  | Deep OC-SORT | OSNet-AIN, vehicles | 39.19 | 37.09 | 80.59 | 46.61 | 85.38 | 32.06 | 11 | 11.2 |
+|  | TrackTrack | OSNet-AIN, people | **53.94** | 49.50 | 80.22 | 66.31 | 96.25 | 50.58 | 0 | 13.9 |
+|  | TrackTrack | OSNet-AIN, vehicles | **53.94** | 49.61 | 80.14 | 66.37 | 96.41 | 50.60 | 0 | 11.2 |
+|  | FastTracker | none | 49.24 | 44.19 | 79.91 | 57.24 | 90.67 | 41.82 | 2 | 61.6 |
+|  | FastTracker | OSNet-AIN, people | 49.24 | 44.19 | 79.91 | 57.24 | 90.67 | 41.82 | 2 | 14.0 |
+|  | FastTracker | OSNet-AIN, vehicles | 49.24 | 44.19 | 79.91 | 57.24 | 90.67 | 41.82 | 2 | 11.2 |
+
+FPS covers detector, ReID and association (not camera motion or reading the images). Detector and ReID were timed on
+30 frames of one video per dataset (MOT17-04, TrafficMOT-BLR_1651660240, KITTI-0000, SDS-01).
+
+Best HOTA of each detector (`-`: no published result):
+
+| Dataset | YOLOv8 nano, 640 px | YOLO26 nano, 960 px | YOLO26-L, 1280 px | YOLOv8 nano trained on SeaDronesSee, 960 px |
+|---|---:|---:|---:|---:|
+| MOT17-50 | 36.94 | 40.25 | **48.00** | - |
+| TrafficMOT | 34.79 | 43.87 | **69.44** | - |
+| KITTI | - | 49.80 | **67.84** | - |
+| SeaDronesSee | - | 53.94 | - | **77.63** |
+
+- **YOLO26 nano is a step up from the default detector:** 3.3 HOTA more on MOT17-50 and 9.1 on TrafficMOT. It also gets
+  larger images, so this does not compare the two networks alone.
+- **YOLO26-L stays 8 to 26 HOTA ahead,** and was also run with more ReID models on MOT17-50 and KITTI. On SeaDronesSee, the detector
+  trained on earlier parts of the same recordings scores 23.7 HOTA more than YOLO26 nano. This does not show what training
+  on boats adds by itself.
+- **ReID changes little with this detector.** In the two trackers that can run without it, HOTA moves by 0.14 at most.
 
 ## Protocol
 
